@@ -1,0 +1,20 @@
+# Pull request previews: one sync of every project's previews with its open
+# pull requests. Started by apercus.timer.
+[Unit]
+Description=Pull request previews: sync with the open pull requests
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/srv/apercus/app/bin/apercus
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+WorkingDirectory=/srv/apercus
+# This repository's main, at most every 5 minutes. A failure (GitHub down)
+# keeps the version already there.
+ExecStartPre=-/srv/apercus/app/bin/update
+ExecStart=/srv/apercus/app/bin/apercus sync
+# A deploy pulls images and seeds a database: a few minutes each at most.
+TimeoutStartSec=20min
+Nice=10

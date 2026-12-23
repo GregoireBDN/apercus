@@ -1,3 +1,97 @@
 # Aperçus
 
-Les aperçus de PR de mes projets.
+Chaque pull request ouverte a sa propre copie de l'app sur le serveur, avec des données de démo, à `https://<projet>-pr-<numéro>.gbodin.cloud`. Un seul panneau, `https://apercus.gbodin.cloud`, s'ouvre sur le menu des apps ; chaque app liste ses aperçus : ouvrir, tester, fusionner, corriger. Tout est réservé au tailnet.
+
+Ce moteur vient de Capi (`deploy/preview.sh` et `deploy/preview-panel/`). Il sert maintenant plusieurs projets.
+
+## Comment ça marche
+
+```text
+push sur une PR (jamais un fork)
+  └─ GitHub : preview.yml du projet, qui appelle celui de ce dépôt
+       construit, contrôle et pousse les images pr-<n>-<commit>
+
+sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
+  └─ bin/apercus sync, pour chaque projet de projects/
+       lit les PR ouvertes, partage les places, retire, puis déploie
+```
+
+- **Le serveur vient chercher** : aucun workflow n'a de clé du serveur. Le moteur et les réglages viennent du `main` de ce dépôt, les fichiers Docker du `main` du projet. Une PR n'apporte que des images.
+- **Places** : 3 aperçus au total (`MAX_PREVIEWS`). Chaque projet qui a une PR prête en a d'abord un, puis viennent les PR `visuel`, puis les plus récentes.
+- **Isolement** : réseau `previews`, jamais celui de la production, et `lib/check-compose-policy.sh` refuse toute configuration qui donnerait l'hôte à un conteneur.
+- **Mise à jour** : le serveur suit le `main` de ce dépôt (`bin/update`, toutes les 5 minutes au plus). **Fusionner ici, c'est déployer** : `main` doit être protégé. Seuls les fichiers de `systemd/` se copient à la main.
+
+## Ranger
+
+| Dossier                         | Contenu                                                              |
+| ------------------------------- | -------------------------------------------------------------------- |
+| `bin/`                          | `apercus` (le moteur) et `update`                                    |
+| `lib/`                          | ce que le moteur appelle : lecture des PR, places, liste, contrôle   |
+| `projects/`                     | un `.conf`, un `.env` et un logo par projet                          |
+| `panel/`                        | le panneau : une page Node sans dépendance, sans secret, sans Docker |
+| `systemd/`                      | les minuteurs du serveur                                             |
+| `.github/workflows/preview.yml` | le workflow commun des projets                                       |
+
+## Ajouter un projet
+
+1. **Ici**, `projects/<nom>.conf` et `projects/<nom>.env`, sur le modèle de `capi`. Le nom : lettres minuscules et chiffres, sans tiret. Le logo est facultatif : `projects/<nom>.svg` ou `.png`, carré ; sans lui, le menu montre la première lettre.
+2. **Dans le projet**, un `docker-compose.preview.yml` par-dessus celui de production : aucun port, service `web` sur le réseau `previews` sous le nom `<nom>-pr-${PREVIEW_NUMBER}-web`, base de démo.
+3. **Dans le projet**, `.github/workflows/preview.yml` :
+
+   ```yaml
+   name: Preview
+   on:
+     pull_request:
+       types: [opened, synchronize, reopened]
+   permissions:
+     contents: read
+   concurrency:
+     group: preview-${{ github.event.pull_request.number }}
+     cancel-in-progress: true
+   jobs:
+     preview:
+       permissions:
+         contents: read
+         packages: write
+         pull-requests: write
+       uses: GregoireBDN/apercus/.github/workflows/preview.yml@<commit de main>
+       with:
+         project: capi
+         images: '[{"name":"capi-api","file":"apps/api/Dockerfile"},{"name":"capi-web","file":"apps/web/Dockerfile"}]'
+   ```
+
+4. **Pour fusionner depuis le panneau**, le jeton GitHub de `/srv/apercus/github.env` doit couvrir le dépôt du projet.
+
+Dans une PR, « ## Aperçu » donne son nom à la carte, et « ## À tester » ses étapes.
+
+## Sur le serveur
+
+```text
+/srv/apercus/
+  app/          ce dépôt
+  capi/pr-12/   un aperçu
+  public/       la liste lue par le panneau et le portail
+  requests/     ce que le panneau demande
+  github.env    jeton de fusion et identité du propriétaire (mode 600)
+  panel.env     PANEL_UID et PANEL_GID
+```
+
+| Quoi               | Comment (`deploy`, sauf mention)                     |
+| ------------------ | ---------------------------------------------------- |
+| Journal            | `journalctl -u apercus -n 50` (`ops`)                |
+| Lancer maintenant  | `sudo systemctl start apercus` (`ops`)               |
+| Retirer un aperçu  | `/srv/apercus/app/bin/apercus remove capi 12`        |
+| Réessayer un échec | supprimer `/srv/apercus/capi/pr-12/.failed`          |
+| Tout arrêter       | `sudo systemctl disable --now apercus.timer` (`ops`) |
+
+L'installation et la bascule depuis `/srv/capi-previews` arrivent dans la prochaine PR.
+
+## Tester
+
+```bash
+bash test/test-engine.sh
+bash test/test-compose-policy.sh
+node --test panel/server.test.mjs
+```
+
+Un faux `docker` remplace le vrai : ni réseau, ni serveur.

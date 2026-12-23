@@ -1,0 +1,12 @@
+# Runs apercus.service 30 seconds after the previous run ended (the engine's
+# PREVIEW_SYNC_EVERY). GitHub is asked with ETags.
+[Unit]
+Description=Pull request previews every 30 seconds
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=30s
+RandomizedDelaySec=5s
+
+[Install]
+WantedBy=timers.target

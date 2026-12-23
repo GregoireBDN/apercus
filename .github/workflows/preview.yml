@@ -1,0 +1,147 @@
+# The images of a pull request's preview, for any project of the server.
+#
+# Called by the project's own .github/workflows/preview.yml (README.md): builds,
+# scans and pushes its images to GHCR as pr-<number>-<short commit>, then posts
+# the preview's address on the pull request. The server picks them up by
+# itself: no key to it here. Only branches of the project's repository: a
+# fork's code never gets an image.
+name: Preview images
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: The project's name on the server (projects/<name>.conf)
+        required: true
+        type: string
+      images:
+        description: 'JSON list of { "name": image, "file": Dockerfile }'
+        required: true
+        type: string
+      note:
+        description: A sentence added to the comment (the demo account)
+        required: false
+        type: string
+        default: ""
+      domain:
+        required: false
+        type: string
+        default: gbodin.cloud
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    name: Image (${{ matrix.image.name }})
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: ${{ fromJSON(inputs.images) }}
+    env:
+      TRIVY_IMAGE: aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+      OWNER: ${{ github.repository_owner }}
+      IMAGE: ${{ matrix.image.name }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      # The pull request's own commit (not the merge commit): the server looks
+      # the image up by the head commit GitHub's API gives it.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Resolve the tag
+        id: tag
+        run: |
+          tag=pr-$PR_NUMBER-${HEAD_SHA::7}
+          if [[ ! $tag =~ ^pr-[0-9]+-[0-9a-f]{7}$ || ! $IMAGE =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            echo "::error::unexpected image or tag"
+            exit 1
+          fi
+          echo "image=ghcr.io/${OWNER,,}/$IMAGE:$tag" >>"$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Scanned before it is pushed. Reads main's cache, writes its own.
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.image.file }}
+          platforms: linux/amd64
+          outputs: type=docker,dest=${{ runner.temp }}/image.tar
+          tags: ${{ steps.tag.outputs.image }}
+          cache-from: |
+            type=gha,scope=${{ matrix.image.name }}
+            type=gha,scope=${{ matrix.image.name }}-preview
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-preview
+
+      - name: Trivy (fixable high/critical, secrets)
+        env:
+          IMAGE_DIR: ${{ runner.temp }}
+        run: |
+          docker run --rm -v "$IMAGE_DIR:/scan:ro" -v "$PWD:/repo:ro" -w /repo "$TRIVY_IMAGE" \
+            image --input /scan/image.tar --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+            --skip-dirs app/node_modules --skip-dirs app/server/node_modules \
+            --no-progress --skip-version-check --disable-telemetry
+
+      - name: Push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.image.file }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tag.outputs.image }}
+          cache-from: |
+            type=gha,scope=${{ matrix.image.name }}
+            type=gha,scope=${{ matrix.image.name }}-preview
+
+  comment:
+    name: Preview address
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PROJECT: ${{ inputs.project }}
+      DOMAIN: ${{ inputs.domain }}
+      NOTE: ${{ inputs.note }}
+    steps:
+      # One comment per pull request, updated in place (found by its marker).
+      - name: Post or update the comment
+        run: |
+          marker="<!-- $PROJECT-preview -->"
+          url=https://$PROJECT-pr-$PR_NUMBER.$DOMAIN
+          # The backticks are Markdown, not a command substitution.
+          # shellcheck disable=SC2016
+          body=$(printf '%s\n**Aperçu** : %s (Tailscale)\n\nCommit `%s`, en ligne environ 2 minutes après ce message. Données de démo uniquement. %s\n\nTous les aperçus : https://apercus.%s. Celui-ci disparaît à la fermeture de la PR, ou quand de plus récentes prennent sa place.' \
+            "$marker" "$url" "${HEAD_SHA::7}" "$NOTE" "$DOMAIN")
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --paginate \
+            --jq "map(select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))) | .[0].id // empty" | head -n 1)
+          if [[ -n $id ]]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" >/dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -f body="$body" >/dev/null
+          fi
+          echo "Preview: $url" >>"$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,48 @@
+# The panel of the previews, https://apercus.gbodin.cloud (tailnet only, Caddy
+# in the infra repository). Kept running by `apercus sync`, with
+# $APERCUS_ROOT/panel.env (PANEL_UID / PANEL_GID: the `deploy` user's ids).
+#
+# It only reads the index the engine writes (public/) and writes one request
+# file per pull request (requests/): no Docker socket, no secret, no database,
+# no other volume. The engine checks every request against its allow-list, and
+# asks GitHub itself for a merge: the token never comes here.
+name: apercus-panel
+
+services:
+  panel:
+    image: node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+    command: ['node', '/app/server.mjs']
+    labels:
+      # Set by the engine from the files' hash: a new revision recreates it.
+      apercus.panel-revision: ${PANEL_REVISION:-unknown}
+    restart: unless-stopped
+    user: '${PANEL_UID:?set PANEL_UID in panel.env}:${PANEL_GID:?set PANEL_GID in panel.env}'
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 96m
+    pids_limit: 64
+    environment:
+      PANEL_ORIGIN: https://apercus.${PREVIEW_DOMAIN:-gbodin.cloud}
+      PANEL_PORT: '8080'
+      # X-Forwarded-For (the device's tailnet address, for a merge) is
+      # believed only on connections from this host: the proxy.
+      PANEL_TRUSTED_PROXY: caddy
+    volumes:
+      - ./server.mjs:/app/server.mjs:ro
+      - ./panel.css:/app/panel.css:ro
+      - ${APERCUS_ROOT:-/srv/apercus}/public:/data/public:ro
+      - ${APERCUS_ROOT:-/srv/apercus}/requests:/data/requests
+    # The previews' network, not production's `proxy`: only Caddy and the
+    # previews share it.
+    networks:
+      previews:
+        aliases:
+          - apercus-panel
+
+networks:
+  previews:
+    external: true
+    name: ${PREVIEW_NETWORK:-previews}

@@ -1,0 +1,757 @@
+// Tests of the previews' settings panel: `node --test panel/`.
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, readdir, writeFile, mkdir } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+
+const ORIGIN = 'https://apercus.gbodin.cloud'
+const root = await mkdtemp(join(tmpdir(), 'panel-'))
+process.env.PANEL_PUBLIC_DIR = join(root, 'public')
+process.env.PANEL_REQUESTS_DIR = join(root, 'requests')
+process.env.PANEL_ORIGIN = ORIGIN
+process.env.PANEL_TRUSTED_PROXY = '127.0.0.1'
+await mkdir(process.env.PANEL_PUBLIC_DIR)
+await mkdir(process.env.PANEL_REQUESTS_DIR)
+
+const preview = (number, extra = {}) => ({
+  project: 'capi',
+  number,
+  label: `Capi #${number}`,
+  title: `Title ${number}`,
+  labels: [],
+  visual: false,
+  state: 'up',
+  version: `pr-${number}-abcdef0`,
+  url: `https://capi-pr-${number}.gbodin.cloud`,
+  pullUrl: `https://github.com/GregoireBDN/capi/pull/${number}`,
+  look: 'staging',
+  autoSignIn: true,
+  reset: '',
+  ...extra,
+})
+const SHA14 = 'a'.repeat(40)
+const THREAD = 'https://claude.ai/code/project/chan_01Abc?thread=cmsg_01Def'
+const previews = [
+  preview(12, {
+    visual: true,
+    labels: ['visuel'],
+    title: 'Verre <script>alert(1)</script>',
+    summary: 'Une phrase <b>en français</b>.',
+  }),
+  preview(13),
+  preview(14, {
+    visual: true,
+    labels: ['visuel'],
+    review: true,
+    sha: SHA14,
+    threadUrl: THREAD,
+    steps: [
+      { text: 'Comptes › touche un compte → la liste tient', path: '/comptes' },
+      { text: 'Budget <b>gras</b> › rien', path: 'javascript:alert(1)' },
+      { text: '   ', path: '/x' },
+    ],
+  }),
+  preview(15, {
+    visual: true,
+    labels: ['visuel'],
+    review: true,
+    sha: '',
+    threadUrl: 'https://evil.example/"><b>x',
+  }),
+]
+const PROJECTS = [
+  { name: 'capi', label: 'Capi' },
+  { name: 'temply', label: 'Temply' },
+]
+const writeIndex = (
+  list = previews,
+  mergeToken = { enabled: true, expires: '2027-11-29', expiresSoon: false },
+) =>
+  writeFile(
+    join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
+    JSON.stringify({
+      projects: PROJECTS,
+      previews: list,
+      visual: list.filter((p) => p.visual),
+      mergeToken,
+    }),
+  )
+await writeIndex()
+
+const {
+  handle,
+  nextRequest,
+  outLink,
+  isTailnet,
+  stateBadge,
+  inTransition,
+  testSteps,
+  nextCheck,
+  refreshAfter,
+  nextStyle,
+} = await import('./server.mjs')
+let server
+let base
+before(async () => {
+  server = createServer(handle)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  base = `http://127.0.0.1:${server.address().port}`
+})
+after(() => server.close())
+
+const post = (path, body, headers = {}) =>
+  fetch(base + path, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Origin: ORIGIN,
+      ...headers,
+    },
+    body,
+  })
+const request = async (n, project = 'capi') =>
+  JSON.parse(
+    await readFile(
+      join(process.env.PANEL_REQUESTS_DIR, `${project}-pr-${n}.json`),
+      'utf8',
+    ),
+  )
+
+test('the page lists every preview, visual first, titles escaped, no script', async () => {
+  const res = await fetch(base + '/app/capi')
+  const html = await res.text()
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get('content-security-policy'), /default-src 'none'/)
+  assert.match(html, /#12/)
+  assert.match(html, /#13</)
+  assert.ok(html.indexOf('id="capi-pr-12"') < html.indexOf('id="capi-pr-13"'))
+  // A way back to the menu of the apps, no filter.
+  assert.match(html, /<a class="back" href="\/" aria-label="Toutes les apps">/)
+  assert.doesNotMatch(html, /class="filter"/)
+  assert.match(html, /Verre &lt;script&gt;/)
+  assert.match(html, /<p class="summary">Une phrase &lt;b&gt;en français/)
+  assert.doesNotMatch(html, /<script/)
+})
+
+test('a setting from the page is written as a request', async () => {
+  const res = await post('/pr/capi/12', 'look=production')
+  assert.equal(res.status, 303)
+  assert.deepEqual(await request(12), { look: 'production' })
+  await post('/pr/capi/12', 'autoSignIn=off')
+  assert.deepEqual(await request(12), { look: 'production', autoSignIn: false })
+  await post('/pr/capi/12', 'reset=confirm')
+  assert.match((await request(12)).reset, /^[0-9a-f]{12}$/)
+  // Back to the card, its settings still open.
+  assert.equal(res.headers.get('location'), '/app/capi#capi-pr-12')
+  // The settings row: 🔑 off now (asked), ↺ asks to confirm.
+  const html = cardOf(await (await fetch(base + '/app/capi')).text(), 12)
+  assert.match(
+    html,
+    /name="autoSignIn" value="on" class="round" aria-pressed="false"/,
+  )
+  assert.match(
+    html,
+    /<a class="round" href="\/app\/capi\?reset=capi-pr-12#capi-pr-12"/,
+  )
+})
+
+test('on an iPhone, a preview opens in Safari itself, not an in-app view', async () => {
+  const iphone = {
+    headers: {
+      'user-agent':
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+    },
+  }
+  const html = await (await fetch(base + '/app/capi', iphone)).text()
+  assert.match(
+    cardOf(html, 14),
+    /href="x-safari-https:\/\/capi-pr-14\.gbodin\.cloud">Ouvrir/,
+  )
+  const test = await (await fetch(base + '/tester/capi/14', iphone)).text()
+  assert.match(
+    test,
+    /href="x-safari-https:\/\/capi-pr-14\.gbodin\.cloud\/comptes"/,
+  )
+  assert.match(
+    test,
+    /href="x-safari-https:\/\/capi-pr-14\.gbodin\.cloud">Ouvrir l'aperçu/,
+  )
+  const desktop = await (await fetch(base + '/app/capi')).text()
+  assert.match(
+    cardOf(desktop, 14),
+    /href="https:\/\/capi-pr-14\.gbodin\.cloud">Ouvrir/,
+  )
+  assert.equal(
+    outLink('javascript:x', iphone.headers['user-agent']),
+    'javascript:x',
+  )
+})
+
+test('one look only: its pill, no switch', async () => {
+  await writeFile(
+    join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
+    JSON.stringify({
+      previews: previews.map((p) => ({ ...p, look: 'local' })),
+      visual: previews.filter((p) => p.visual),
+      projects: [
+        {
+          name: 'capi',
+          label: 'Capi',
+          looks: [{ value: 'local', label: '💻 Dév' }],
+        },
+      ],
+    }),
+  )
+  try {
+    const html = cardOf(await (await fetch(base + '/app/capi')).text(), 12)
+    assert.doesNotMatch(html, /name="look"/)
+    assert.match(
+      html,
+      /<span class="round look look-local" title="Apparence">💻 Dév</,
+    )
+  } finally {
+    await writeIndex()
+  }
+})
+
+test('the looks come from the index; an unknown one is refused', async () => {
+  const looks = [
+    { value: 'staging', label: 'Staging' },
+    { value: 'local', label: '💻 Dév' },
+    { value: 'Bad Value', label: 'x' },
+    { value: 'production', label: '<b>Prod</b>' },
+  ]
+  await writeFile(
+    join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
+    JSON.stringify({
+      previews,
+      visual: previews.filter((p) => p.visual),
+      projects: [{ name: 'capi', label: 'Capi', looks }],
+    }),
+  )
+  try {
+    const html = cardOf(await (await fetch(base + '/app/capi')).text(), 12)
+    // Its look (production, asked before) switches to the next one.
+    assert.match(
+      html,
+      /name="look" value="staging" class="round look look-production"/,
+    )
+    assert.match(html, /&lt;b&gt;Prod/)
+    assert.doesNotMatch(html, /Bad Value/)
+    assert.equal((await post('/pr/capi/12', 'look=local')).status, 303)
+    assert.equal((await request(12)).look, 'local')
+    assert.equal((await post('/pr/capi/12', 'look=preview')).status, 400)
+  } finally {
+    await writeIndex()
+  }
+})
+
+test('a post from another origin, or without one, is refused', async () => {
+  assert.equal(
+    (
+      await post('/pr/capi/13', 'look=production', {
+        Origin: 'https://evil.example',
+      })
+    ).status,
+    403,
+  )
+  const res = await fetch(base + '/pr/capi/13', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'look=production',
+  })
+  assert.equal(res.status, 403)
+  assert.ok(
+    !(await readdir(process.env.PANEL_REQUESTS_DIR)).includes(
+      'capi-pr-13.json',
+    ),
+  )
+})
+
+test('only the allow-listed settings, for a running preview', async () => {
+  assert.equal((await post('/pr/capi/13', 'look=prod-data')).status, 400)
+  assert.equal(
+    (await post('/pr/capi/13', 'DATABASE_URL=postgres://x/finances')).status,
+    400,
+  )
+  assert.equal((await post('/pr/capi/99', 'look=production')).status, 404)
+  assert.equal((await post('/pr/capi/..%2F12', 'look=production')).status, 404)
+  assert.equal(
+    (
+      await post('/pr/capi/13', 'look=production', {
+        'Content-Type': 'application/json',
+      })
+    ).status,
+    415,
+  )
+  assert.equal((await post('/pr/capi/13', 'x='.padEnd(2000, 'a'))).status, 413)
+})
+
+test('nextRequest keeps nothing outside the allow-list from the old file', () => {
+  const next = nextRequest(
+    { look: 'production', DATABASE_URL: 'x', autoSignIn: 'yes', reset: '../x' },
+    new URLSearchParams('autoSignIn=on'),
+  )
+  assert.deepEqual(next, { look: 'production', autoSignIn: true })
+  // Only the looks the index offers.
+  assert.equal(
+    nextRequest({}, new URLSearchParams('look=local'), {
+      looks: ['staging', 'local'],
+    }).look,
+    'local',
+  )
+  assert.equal(nextRequest({}, new URLSearchParams('look=local')), null)
+})
+
+test('the page has its own home-screen icon and manifest', async () => {
+  const html = await (await fetch(base + '/app/capi')).text()
+  assert.match(
+    html,
+    /<link rel="apple-touch-icon" href="\/apple-touch-icon.png">/,
+  )
+  assert.match(html, /<link rel="manifest" href="\/manifest.webmanifest">/)
+  assert.match(html, /apple-mobile-web-app-title" content="Aperçus"/)
+  const icon = await fetch(base + '/apple-touch-icon.png')
+  assert.equal(icon.status, 200)
+  assert.equal(icon.headers.get('content-type'), 'image/png')
+  const bytes = Buffer.from(await icon.arrayBuffer())
+  assert.equal(bytes.subarray(1, 4).toString(), 'PNG')
+  assert.equal(bytes.readUInt32BE(16), 180)
+  assert.equal(
+    (await fetch(base + '/apple-touch-icon-precomposed.png')).status,
+    200,
+  )
+  const res = await fetch(base + '/manifest.webmanifest')
+  assert.match(
+    res.headers.get('content-security-policy'),
+    /manifest-src 'self'/,
+  )
+  const manifest = await res.json()
+  assert.equal(manifest.name, 'Aperçus')
+  assert.equal(manifest.display, 'standalone')
+  assert.equal(manifest.icons[0].src, '/apple-touch-icon.png')
+})
+
+const page = async (path = '/app/capi') => (await fetch(base + path)).text()
+const cardOf = (html, n) =>
+  html.split(`id="capi-pr-${n}"`)[1].split('</article>')[0]
+
+test('a pull request waiting for review: Fusionner, and Corriger to its thread', async () => {
+  const html = await page('/app/capi')
+  assert.match(
+    cardOf(html, 14),
+    /href="\/app\/capi\?merge=capi-pr-14#capi-pr-14">✓ Fusionner/,
+  )
+  assert.ok(cardOf(html, 14).includes(`href="${THREAD}">✎ Corriger`))
+  // No tested commit yet (a new one is building): Fusionner greyed out; a link
+  // that is not a Claude thread is never shown, the pull request is.
+  assert.doesNotMatch(cardOf(html, 15), /merge=capi-pr-15/)
+  assert.match(
+    cardOf(html, 15),
+    /<span class="btn ok off" aria-disabled="true">↻ Nouvelle version/,
+  )
+  assert.match(
+    cardOf(html, 15),
+    /href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15">✎ Corriger/,
+  )
+  assert.doesNotMatch(html, /evil\.example/)
+  // Not waiting for the owner: both buttons still there, Fusionner greyed.
+  assert.match(
+    cardOf(html, 13),
+    /<span class="btn ok off" aria-disabled="true">✓ Fusionner/,
+  )
+  assert.match(cardOf(html, 13), /✎ Corriger/)
+  assert.doesNotMatch(cardOf(html, 13), /merge=capi-pr-13/)
+})
+
+test('Fusionner confirms the tested commit first', async () => {
+  const html = cardOf(await page('/app/capi?merge=capi-pr-14'), 14)
+  assert.match(
+    html,
+    new RegExp(
+      `<button name="merge" value="${SHA14}" class="btn ok"><span>✓ <code>aaaaaaa</code>`,
+    ),
+  )
+})
+
+test('a merge is written with the tested commit and the tailnet address from the proxy', async () => {
+  const res = await post('/pr/capi/14', `merge=${SHA14}`, {
+    'X-Forwarded-For': '100.101.102.103',
+  })
+  assert.equal(res.status, 303)
+  const { merge } = await request(14)
+  assert.match(merge.id, /^[0-9a-f]{12}$/)
+  assert.deepEqual(
+    { ...merge, id: 'x' },
+    { id: 'x', sha: SHA14, client: '100.101.102.103' },
+  )
+  // A setting changed meanwhile keeps the merge asked.
+  await post('/pr/capi/14', 'look=production')
+  assert.deepEqual((await request(14)).merge, merge)
+  // Not answered yet: the card says it is on its way and refreshes.
+  const html = await page('/app/capi')
+  assert.match(html, /http-equiv="refresh"/)
+  assert.doesNotMatch(cardOf(html, 14), /merge=capi-pr-14/)
+  assert.match(cardOf(html, 14), /… Envoi/)
+})
+
+test('the client address: last X-Forwarded-For entry, tailnet only, from the proxy only', async () => {
+  const client = async (xff) => {
+    await post('/pr/capi/14', `merge=${SHA14}`, { 'X-Forwarded-For': xff })
+    return (await request(14)).merge.client
+  }
+  assert.equal(await client('192.168.1.2'), null)
+  assert.equal(await client('100.101.102.104, 192.168.1.2'), null)
+  assert.equal(await client('8.8.8.8, 100.101.102.104'), '100.101.102.104')
+  assert.equal(await client('fd7a:115c:a1e0::12'), 'fd7a:115c:a1e0::12')
+  // Another container on the proxy network can't pass as the owner's phone.
+  process.env.PANEL_TRUSTED_PROXY = '10.9.9.9'
+  try {
+    assert.equal(await client('100.101.102.103'), null)
+  } finally {
+    process.env.PANEL_TRUSTED_PROXY = '127.0.0.1'
+  }
+  assert.ok(isTailnet('100.64.0.1') && isTailnet('100.127.255.254'))
+  assert.ok(
+    !isTailnet('100.128.0.1') &&
+      !isTailnet('fd7a:115c:a1e1::1') &&
+      !isTailnet('x'),
+  )
+})
+
+test('a merge only for the tested commit of a pull request waiting for review', async () => {
+  assert.equal(
+    (await post('/pr/capi/13', `merge=${'b'.repeat(40)}`)).status,
+    400,
+  )
+  assert.equal((await post('/pr/capi/14', 'merge=../x')).status, 400)
+  const before = (await request(14)).merge
+  const moved = await post('/pr/capi/14', `merge=${'c'.repeat(40)}`)
+  assert.equal(moved.status, 303)
+  assert.deepEqual((await request(14)).merge, before)
+  assert.equal(
+    (
+      await post('/pr/capi/14', `merge=${SHA14}`, {
+        Origin: 'https://evil.example',
+      })
+    ).status,
+    403,
+  )
+  await writeIndex(previews, {
+    enabled: false,
+    expires: '2026-11-01',
+    expiresSoon: true,
+  })
+  try {
+    assert.equal((await post('/pr/capi/14', `merge=${SHA14}`)).status, 409)
+    assert.match(await page('/app/capi'), /🔑 Jeton expiré/)
+    assert.doesNotMatch(cardOf(await page('/app/capi'), 14), /merge=capi-pr-14/)
+    assert.match(cardOf(await page('/app/capi'), 14), /btn ok off/)
+  } finally {
+    await writeIndex()
+  }
+})
+
+test("preview.sh's answer shows on the card; the token's expiry a month ahead", async () => {
+  const { merge } = await request(14)
+  const answered = previews.map((p) =>
+    p.number === 14
+      ? {
+          ...p,
+          look: 'production',
+          merge: { id: merge.id, outcome: 'new-commit', at: '' },
+        }
+      : p,
+  )
+  await writeIndex(answered, {
+    enabled: true,
+    expires: '2026-12-20',
+    expiresSoon: true,
+  })
+  try {
+    const html = await page('/app/capi')
+    assert.match(
+      cardOf(html, 14),
+      /✓ Fusionner<\/a>.*<p class="merge-note"><span class="pill warn">↻ Nouvelle version/s,
+    )
+    assert.match(html, /🔑 Jeton · 20 déc\./)
+  } finally {
+    await writeIndex()
+  }
+})
+
+test('each state has its pill; only a ready preview can be opened', async () => {
+  const now = Date.parse('2026-11-29T08:02:30Z')
+  assert.match(
+    stateBadge(
+      preview(1, { state: 'building', since: '2026-11-29T08:00:00Z' }),
+      now,
+    ),
+    /badge wait busy.*Images en construction · ~4 min/,
+  )
+  assert.match(
+    stateBadge(
+      preview(1, { state: 'building', since: '2026-11-29T07:00:00Z' }),
+      now,
+    ),
+    /~1 min/,
+  )
+  assert.match(
+    stateBadge(preview(1, { state: 'removing' })),
+    /badge gone busy.*Suppression/,
+  )
+  assert.match(stateBadge(preview(1, { state: 'build-failed' })), /badge bad/)
+  assert.match(
+    stateBadge(preview(1, { updating: true })),
+    /badge ok busy.*nouvelle version/,
+  )
+  assert.match(stateBadge(preview(1)), /badge ok.*Prêt/)
+  assert.ok(inTransition(preview(1, { state: 'starting' })))
+  assert.ok(!inTransition(preview(1)))
+
+  await writeIndex([
+    preview(20, {
+      visual: true,
+      labels: ['visuel'],
+      state: 'building',
+      since: '',
+    }),
+    preview(21, { visual: true, labels: ['visuel'], state: 'removing' }),
+    preview(22, { visual: true, labels: ['visuel'] }),
+  ])
+  const html = await (await fetch(base + '/app/capi')).text()
+  assert.match(html, /http-equiv="refresh" content="15"/)
+  assert.match(html, /class="card gone" id="capi-pr-21"/)
+  const opens = [
+    ...html.matchAll(/href="https:\/\/capi-pr-(\d+)[^"]*">Ouvrir/g),
+  ].map((m) => m[1])
+  assert.deepEqual(opens, ['22'])
+  await writeIndex()
+})
+
+test('a card with test steps links to its test page; one without does not', async () => {
+  const html = await (await fetch(base + '/app/capi')).text()
+  assert.match(html, /href="\/tester\/capi\/14"[^>]*>🧪 Tester · 2</)
+  assert.doesNotMatch(html, /href="\/tester\/capi\/12"/)
+})
+
+test('the test page: numbered steps, expected result apart, path on the preview, Fusionner', async () => {
+  const res = await fetch(base + '/tester/capi/14')
+  const html = await res.text()
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get('content-security-policy'), /default-src 'none'/)
+  assert.match(html, /<p class="step-do">Comptes › touche un compte<\/p>/)
+  assert.match(html, /<p class="step-see">✓ la liste tient<\/p>/)
+  assert.match(html, /href="https:\/\/capi-pr-14\.gbodin\.cloud\/comptes"/)
+  assert.match(html, /Budget &lt;b&gt;gras&lt;\/b&gt;/)
+  assert.doesNotMatch(html, /javascript:/)
+  assert.doesNotMatch(html, /<script/)
+  assert.match(html, /href="\/app\/capi\?merge=capi-pr-14#capi-pr-14"/)
+  assert.equal((html.match(/class="step"/g) ?? []).length, 2)
+})
+
+test('the test page of a preview without steps or unknown', async () => {
+  const html = await (await fetch(base + '/tester/capi/12')).text()
+  assert.match(html, /Pas d'étapes/)
+  assert.doesNotMatch(html, /Fusionner/)
+  assert.equal((await fetch(base + '/tester/capi/99')).status, 404)
+  assert.equal((await fetch(base + '/tester/capi/..%2Fx')).status, 404)
+})
+
+test('testSteps keeps at most 8 steps of 200 characters', () => {
+  const steps = testSteps({
+    steps: Array.from({ length: 12 }, () => ({ text: 'x'.repeat(300) })),
+  })
+  assert.equal(steps.length, 8)
+  assert.equal(steps[0].action.length, 200)
+  assert.deepEqual(testSteps({ steps: 'nope' }), [])
+})
+
+test('nextCheck: seconds left, a sync on, late, or nothing to say', () => {
+  const at = Date.parse('2026-11-29T10:00:00Z')
+  const index = { checkedAt: '2026-11-29T10:00:00Z', checkEvery: 30 }
+  assert.deepEqual(nextCheck(index, at + 12_000), {
+    state: 'soon',
+    seconds: 23,
+    of: 35,
+  })
+  // A clock a little ahead never shows more than one interval.
+  assert.equal(nextCheck(index, at - 60_000).seconds, 35)
+  assert.deepEqual(nextCheck(index, at + 40_000), { state: 'running' })
+  assert.deepEqual(nextCheck(index, at + 9 * 60_000), { state: 'running' })
+  assert.deepEqual(nextCheck(index, at + 12 * 60_000), {
+    state: 'late',
+    minutes: 12,
+  })
+  assert.equal(nextCheck({}, at), null)
+  assert.equal(nextCheck({ checkedAt: 'soon' }, at), null)
+  // An odd interval falls back to the timer's 30 s.
+  assert.equal(nextCheck({ ...index, checkEvery: '<b>' }, at).of, 35)
+  assert.equal(refreshAfter({ state: 'soon', seconds: 23, of: 35 }), 25)
+  assert.equal(refreshAfter({ state: 'running' }), 10)
+  assert.equal(refreshAfter({ state: 'late', minutes: 12 }), 60)
+  assert.equal(refreshAfter(null), null)
+})
+
+test('next.css: the countdown length, numbers only', async () => {
+  assert.equal(
+    nextStyle(new URLSearchParams('s=23&of=35')),
+    '.next-bar{--from:34.3%;--for:23s}\n',
+  )
+  for (const query of ['s=0&of=35', 's=40&of=35', 's=1;}&of=35', 'of=35', ''])
+    assert.equal(nextStyle(new URLSearchParams(query)), '')
+  const res = await fetch(`${base}/next.css?s=5&of=35`)
+  assert.equal(res.headers.get('content-type'), 'text/css; charset=utf-8')
+  assert.match(await res.text(), /--for:5s/)
+})
+
+test('the page shows the next check and refreshes just after it', async () => {
+  // A preview with nothing on its way: only the next check refreshes the page.
+  const quiet = [preview(90, { visual: true, labels: ['visuel'] })]
+  const at = new Date(Date.now() - 10_000).toISOString().slice(0, 19) + 'Z'
+  await writeFile(
+    join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
+    JSON.stringify({
+      projects: PROJECTS,
+      previews: quiet,
+      visual: quiet,
+      checkedAt: at,
+      checkEvery: 30,
+    }),
+  )
+  try {
+    let html = await (await fetch(base + '/app/capi')).text()
+    const left = Number(
+      /class="next-bar" role="img" aria-label="Prochaine vérification dans (\d+) s"/.exec(
+        html,
+      )?.[1],
+    )
+    assert.ok(left >= 20 && left <= 26, String(left))
+    assert.match(html, /aria-label="Prochaine vérification dans \d+ s"/)
+    assert.match(html, /href="\/next\.css\?s=\d+&amp;of=35"/)
+    assert.match(
+      html,
+      new RegExp(`<meta http-equiv="refresh" content="${left + 2}">`),
+    )
+    assert.doesNotMatch(html, /style=|<script/)
+
+    await writeFile(
+      join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
+      JSON.stringify({
+        projects: PROJECTS,
+        previews: quiet,
+        visual: quiet,
+        checkedAt: '2026-01-01T00:00:00Z',
+        checkEvery: 30,
+      }),
+    )
+    html = await (await fetch(base + '/app/capi')).text()
+    assert.match(html, /class="next-bar late"/)
+    assert.match(html, /class="late-note"[^>]*>⏱ \d+ min</)
+    assert.match(html, /aria-label="Dernière vérification il y a \d+ min"/)
+    assert.doesNotMatch(html, /next\.css/)
+    assert.match(html, /<meta http-equiv="refresh" content="60">/)
+  } finally {
+    await writeIndex()
+  }
+  // An index without checkedAt (an older preview.sh): no line, as before.
+  assert.doesNotMatch(
+    await (await fetch(base + '/app/capi')).text(),
+    /class="next-bar/,
+  )
+})
+
+test('the menu: one row per project, its logo or its letter, what waits there', async () => {
+  await mkdir(join(process.env.PANEL_PUBLIC_DIR, 'logos'), { recursive: true })
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>'
+  await writeFile(join(process.env.PANEL_PUBLIC_DIR, 'logos/capi.svg'), svg)
+  await writeFile(
+    join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
+    JSON.stringify({
+      projects: [
+        { name: 'capi', label: 'Capi', logo: 'capi.svg' },
+        { name: 'temply', label: 'Temply <b>', logo: '../../etc/x.svg' },
+        { name: '../x', label: 'Bad' },
+      ],
+      previews: [
+        ...previews,
+        preview(16, { state: 'building' }),
+        preview(17, { state: 'failed' }),
+      ],
+      visual: [],
+    }),
+  )
+  try {
+    const html = await page('/')
+    assert.match(
+      html,
+      /href="\/app\/capi">\s*<img class="logo" src="\/logos\/capi\.svg"/,
+    )
+    assert.match(html, /4 prêts · 1 en préparation · 1 en échec/)
+    assert.match(html, /1 à valider/)
+    // No valid logo: its letter. Nothing to show: still in the menu.
+    assert.match(html, /<span class="logo letter" aria-hidden="true">T</)
+    assert.match(html, /Temply &lt;b&gt;/)
+    assert.match(html, /Aucun aperçu/)
+    assert.doesNotMatch(html, /Bad|etc\/x|class="card"|class="back"|<script/)
+
+    const image = await fetch(base + '/logos/capi.svg')
+    assert.equal(image.headers.get('content-type'), 'image/svg+xml')
+    assert.match(
+      image.headers.get('content-security-policy'),
+      /default-src 'none'/,
+    )
+    assert.equal(await image.text(), svg)
+    for (const path of [
+      '/logos/other.png',
+      '/logos/..%2Findex.json',
+      '/app/other',
+      '/app/..%2Fx',
+    ])
+      assert.equal((await fetch(base + path)).status, 404)
+    assert.match(await page('/app/temply'), /Aucun aperçu pour le moment/)
+  } finally {
+    await writeIndex()
+  }
+})
+
+test('two projects: a page each, a way back, the same number never mixed up', async () => {
+  const other = preview(12, {
+    project: 'temply',
+    label: 'Temply #12',
+    title: 'Connexion',
+    url: 'https://temply-pr-12.gbodin.cloud',
+  })
+  await writeIndex([...previews, other])
+  try {
+    const capi = await page('/app/capi')
+    const temply = await page('/app/temply')
+    assert.doesNotMatch(capi, /temply-pr-12/)
+    assert.doesNotMatch(temply, /capi-pr-/)
+    assert.match(
+      temply,
+      /<a class="back" href="\/" aria-label="Toutes les apps">/,
+    )
+    assert.match(temply, /href="https:\/\/temply-pr-12\.gbodin\.cloud">Ouvrir/)
+
+    const before = await request(12)
+    const res = await post('/pr/temply/12', 'autoSignIn=off')
+    assert.equal(res.headers.get('location'), '/app/temply#temply-pr-12')
+    assert.deepEqual(await request(12, 'temply'), { autoSignIn: false })
+    assert.deepEqual(await request(12), before)
+
+    assert.equal((await post('/pr/temply/13', 'look=staging')).status, 404)
+    assert.equal((await post('/pr/other/12', 'look=staging')).status, 404)
+    assert.equal((await post('/pr/12', 'look=staging')).status, 404)
+    // From the steps, back to the card of its project.
+    assert.match(
+      await page('/tester/temply/12'),
+      /class="back" href="\/app\/temply#temply-pr-12"/,
+    )
+  } finally {
+    await writeIndex()
+  }
+})

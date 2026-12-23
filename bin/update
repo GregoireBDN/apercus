@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Brings this checkout to its main branch, at most every UPDATE_EVERY minutes.
+# Pulled by the server, like the previews: no workflow holds a key to it. Only
+# a fast-forward: a rewritten main changes nothing here.
+set -euo pipefail
+
+here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+root=${APERCUS_ROOT:-/srv/apercus}
+every=${UPDATE_EVERY:-5}
+stamp=$root/.updated
+
+# Never under a run of the engine.
+exec 9>"$root/.lock"
+flock -n 9 || exit 0
+[[ -z $(find "$stamp" -mmin "-$every" 2>/dev/null) ]] || exit 0
+touch "$stamp"
+git -C "$here" pull -q --ff-only origin main
