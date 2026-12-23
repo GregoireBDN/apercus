@@ -1,0 +1,8 @@
+# A project's production compose file, reduced to what the engine reads.
+name: capi
+services:
+  db: { image: postgres:17-alpine }
+  api: { image: 'ghcr.io/gregoirebdn/capi-api:${CAPI_VERSION:?}' }
+  migrate: { image: 'ghcr.io/gregoirebdn/capi-api:${CAPI_VERSION:?}', profiles: [migrate] }
+  web:
+    image: ghcr.io/gregoirebdn/capi-web:${CAPI_VERSION:?}

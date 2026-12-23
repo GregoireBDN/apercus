@@ -1,0 +1,556 @@
+/* Panel of the previews: phone first, light and dark. */
+:root {
+  --bg: #eef1f6;
+  --card: #ffffff;
+  --fg: #16202e;
+  --muted: #5f6b7c;
+  --edge: #d5dbe5;
+  --soft: #e6eaf1;
+  --blue: #2f6bf2;
+  --blue-soft: #e3ecff;
+  --yellow: #f5c518;
+  --on-yellow: #3a2c00;
+  --green: #1f9d55;
+  --red: #d64545;
+  --grey: #c7ced9;
+  --green-soft: #e2f5ea;
+  --green-ink: #1f7a45;
+  --orange-soft: #fdebd8;
+  --orange-ink: #a64b00;
+  --red-soft: #fbe4e4;
+  --red-ink: #b42f2f;
+  --violet: #cdb8ef;
+  --on-violet: #2e1a52;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f141c;
+    --card: #171e29;
+    --fg: #e6ebf2;
+    --muted: #9aa6b8;
+    --edge: #2a3443;
+    --soft: #222b38;
+    --blue-soft: #1d2a47;
+    --grey: #3a4556;
+    --green-soft: #15301f;
+    --green-ink: #6fd69b;
+    --orange-soft: #3a2614;
+    --orange-ink: #ffb066;
+    --red-soft: #3a1c1c;
+    --red-ink: #ff9b9b;
+    --violet: #a98be0;
+    --on-violet: #1c0f36;
+    color-scheme: dark;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    15px/1.4 system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+  padding: max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+}
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+.top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+}
+.top h1 {
+  font-size: 1.35rem;
+  margin: 0;
+  flex: 1;
+}
+.back {
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--card);
+  font-weight: 600;
+  font-size: 1.4rem;
+}
+.card {
+  background: var(--card);
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+/* The owner's title (wraps, never cut), its sentence, the number under them. */
+.name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.title {
+  font-size: 1.05rem;
+  line-height: 1.25;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.3;
+}
+.num {
+  color: var(--blue);
+  font-weight: 600;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.badge {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.badge svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.badge.wait {
+  background: var(--orange-soft);
+  color: var(--orange-ink);
+}
+.badge.wait svg path[d^='M8 5'] {
+  fill: currentColor;
+}
+.badge.ok {
+  background: var(--green-soft);
+  color: var(--green-ink);
+}
+.badge.bad {
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+.badge.gone {
+  background: var(--soft);
+  color: var(--muted);
+}
+.badge.busy svg {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .badge svg {
+    animation: none !important;
+  }
+}
+.card.gone {
+  opacity: 0.6;
+}
+/* The card's main buttons, one height: « Ouvrir » and « Tester » each the
+   card's full width, merge and fix side by side, equal. */
+.go {
+  display: grid;
+  gap: 8px;
+}
+.card > .btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.card > .go > *,
+.card > .btns > * {
+  min-height: 52px;
+  font-size: 1rem;
+}
+.btn.test {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+/* The settings, one row of round buttons: the look in its app's colours
+   (#581: local hatched violet, staging yellow, any other blue), 🔑 (green
+   when on), ↺. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bar-label {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.bar form {
+  display: contents;
+}
+.round {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+  font-size: 1.2rem;
+}
+.round.on {
+  background: var(--green-soft);
+}
+.round.look {
+  width: auto;
+  padding: 0 16px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  background: var(--blue);
+  color: #fff;
+}
+.round.look-staging {
+  background: var(--yellow);
+  color: var(--on-yellow);
+}
+.round.look-local {
+  background: var(--violet)
+    repeating-linear-gradient(135deg, #ffffff38 0 8px, transparent 8px 16px);
+  color: var(--on-violet);
+}
+.btns {
+  display: flex;
+  gap: 8px;
+}
+.btn {
+  flex: 1;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  font-weight: 600;
+  background: var(--blue);
+  color: #fff;
+  text-align: center;
+}
+.btn.ghost {
+  background: var(--soft);
+  color: var(--fg);
+}
+.btn.danger {
+  background: var(--red);
+  color: #fff;
+}
+.btn.ok {
+  background: var(--green);
+  color: #fff;
+}
+/* A button that can't be pressed yet: greyed, its label still readable. */
+.btn.off {
+  background: var(--soft);
+  color: var(--muted);
+  cursor: default;
+}
+.merge-note {
+  margin: -4px 0 0;
+  display: flex;
+}
+.merge-note .pill {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 12px;
+}
+.btn code {
+  font-family: ui-monospace, Menlo, monospace;
+}
+.pill {
+  flex: 1;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pill.ok {
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+  color: var(--green);
+}
+.pill.warn {
+  background: color-mix(in srgb, var(--yellow) 28%, transparent);
+  color: var(--fg);
+}
+.pill.bad {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  color: var(--red);
+}
+.pill.wait {
+  background: var(--soft);
+  color: var(--muted);
+}
+.notice {
+  margin: 0;
+  display: flex;
+}
+.notice .pill {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 14px;
+}
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.toast {
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.empty {
+  text-align: center;
+  color: var(--muted);
+  padding: 40px 0;
+}
+/* How to test (#644): the test page. */
+.top h1 .num {
+  font-size: 1rem;
+}
+.test-title {
+  margin: -6px 0 0;
+  color: var(--muted);
+}
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  background: var(--card);
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  padding: 14px;
+}
+.step-num {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--blue);
+  color: #fff;
+  font-weight: 700;
+}
+.step-body {
+  flex: 1;
+  min-width: 0;
+}
+.step-do {
+  margin: 4px 0 0;
+  font-weight: 600;
+}
+.step-see {
+  margin: 6px 0 0;
+  color: var(--green);
+}
+.step-go {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -6px -6px -6px 0;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: var(--soft);
+  font-size: 1.1rem;
+}
+/* When the list next updates (#663): a line under the title bar that fills
+   up until the next check (its start and length from /next.css). */
+@property --done {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 0%;
+}
+.next-bar {
+  --from: 0%;
+  --for: 1s;
+  height: 4px;
+  margin-top: -8px;
+  border-radius: 999px;
+  background: var(--soft);
+  overflow: hidden;
+}
+.next-bar span {
+  display: block;
+  height: 100%;
+  width: var(--done);
+  border-radius: inherit;
+  background: var(--blue);
+  animation: bar-fill var(--for) linear forwards;
+}
+@keyframes bar-fill {
+  from {
+    --done: var(--from);
+  }
+  to {
+    --done: 100%;
+  }
+}
+.next-bar.running span {
+  width: 30%;
+  animation: bar-slide 1.2s ease-in-out infinite alternate;
+}
+@keyframes bar-slide {
+  from {
+    translate: 0;
+  }
+  to {
+    translate: 233%;
+  }
+}
+.next-bar.late span {
+  width: 100%;
+  background: var(--orange-ink);
+  animation: none;
+}
+.late-note {
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--orange-soft);
+  color: var(--orange-ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .next-bar.running span {
+    animation: none;
+    width: 100%;
+    opacity: 0.5;
+  }
+}
+
+/* The menu: one full-width row per project. */
+.apps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.app {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  background: var(--card);
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+}
+.app:active {
+  background: var(--soft);
+}
+.app-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.app-name {
+  font-size: 1.1rem;
+  font-weight: 650;
+}
+.app-status {
+  color: var(--muted);
+}
+.app .pill {
+  flex: none;
+  width: auto;
+  padding: 4px 12px;
+  height: auto;
+  min-height: 0;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+.chevron {
+  color: var(--muted);
+  font-size: 1.5rem;
+  line-height: 1;
+}
+.logo {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 13px;
+  object-fit: cover;
+}
+.logo.letter {
+  display: grid;
+  place-items: center;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+.top .logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  font-size: 1.05rem;
+}

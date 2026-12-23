@@ -1,0 +1,912 @@
+#!/usr/bin/env bash
+# Pull request previews of several projects on one server (README.md).
+#
+#   apercus sync                 deploy the latest images of the open pull
+#                                requests of every project, remove every other
+#                                preview, apply what the panel asked
+#   apercus apply                apply what the panel asked: settings, and a
+#                                merge of a pull request waiting for review
+#   apercus remove PROJECT N     remove the preview of pull request N
+#
+# Pull-based on purpose. The apercus systemd timer runs `sync` as `deploy`: it
+# reads each project's open pull requests from GitHub's public API and pulls
+# the images its Preview workflow pushed for their latest commit, tagged
+# pr-<n>-<commit>. No workflow holds a key to the server, and nothing in a pull
+# request chooses what runs here: this script and projects/*.conf come from
+# this repository's main, the compose files from the project's main. A pull
+# request only brings images, run with demo data only.
+#
+# A project is projects/<name>.conf (what it is: repository, images, compose
+# files, commands), projects/<name>.env (its previews' `.env` template) and, if any,
+# its logo, projects/<name>.svg or .png.
+# A preview is the compose project <name>-pr-<n> in $ROOT/<name>/pr-<n>, at
+# https://<name>-pr-<n>.$DOMAIN. Only pull requests from the project's own
+# repository (never a fork) updated in the last MAX_AGE_DAYS days get one.
+#
+# Slots: at most MAX_PREVIEWS previews for the whole server. Each project with
+# a pull request to show gets one first; the rest goes to the pull requests
+# labelled `visuel`, then to the most recently updated, whatever the project.
+#
+# A pull request whose images are not pushed yet keeps its running preview, or
+# gets none. Closed, merged, stale or extra previews are removed with their
+# volumes. A failed deploy stops that preview (its data is kept) and is not
+# tried again before the next commit. A project GitHub does not answer for is
+# left as it is; the others go on.
+#
+# The panel (panel/, https://apercus.$DOMAIN) has no Docker access and no
+# secret. It writes what the owner asks to $ROOT/requests/<project>-pr-<n>.json;
+# `apply` keeps only the allow-listed keys:
+#
+#   look        one of the project's LOOKS   the web's look, never its data
+#   autoSignIn  true | false                 the demo sign-in
+#   reset       a short id                   new id = fresh demo data
+#   merge       { id, sha, client }          the tested commit, and the tailnet
+#                                            address of the device that asked
+#
+# A merge goes to GitHub once per id, only when `tailscale whois` names
+# PREVIEW_OWNER_LOGIN for that address and the sha is still the running one
+# (squash, expectedHeadOid = that sha: a push after the test is refused, the
+# required checks still gate it). The token is the owner's, in
+# $ROOT/github.env (mode 600, read here only):
+#
+#   GITHUB_TOKEN=…                    fine-grained, the projects' repositories,
+#                                     pull requests and contents read/write
+#   GITHUB_TOKEN_EXPIRES=YYYY-MM-DD   shown on the panel a month ahead
+#   PREVIEW_OWNER_LOGIN=…             the owner's tailnet login
+#
+# No file, no login or no `tailscale`: every merge is refused (fail closed).
+#
+# $ROOT/public/index.json lists every preview for the panel and the portal.
+# Its states: `building`, `build-failed`, `starting`, `up` (`updating` while a
+# newer commit builds), `failed` and `removing`.
+#
+# Logs go to stdout (the journal): project names, pull request numbers, image
+# tags and outcomes only, never a token, an address or a login.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+LIB=$HERE/lib
+PANEL_DIR=$HERE/panel
+
+# --- the server's settings ---
+ROOT=${APERCUS_ROOT:-/srv/apercus}
+PROJECTS_DIR=${APERCUS_PROJECTS:-$HERE/projects}
+DOMAIN=${PREVIEW_DOMAIN:-gbodin.cloud}
+MAX_PREVIEWS=${MAX_PREVIEWS:-3}
+MAX_AGE_DAYS=${MAX_AGE_DAYS:-7}
+HEALTH_RETRIES=${HEALTH_RETRIES:-36}
+HEALTH_INTERVAL=${HEALTH_INTERVAL:-5}
+# The previews' own Docker network, shared with Caddy and the panel only,
+# created on the server (external).
+NETWORK=${PREVIEW_NETWORK:-previews}
+# The network production shares with Caddy: no preview may join it.
+SHARED_NETWORK=${PREVIEW_SHARED_NETWORK:-proxy}
+# Labels of the pull requests that wait for the owner: their card can merge.
+REVIEW_LABELS=${PREVIEW_REVIEW_LABELS:-visuel,à-valider}
+# The Claude thread link of a pull request's body (« Corriger »), kept only
+# when it matches in full.
+THREAD_LINK_PATTERN=${PREVIEW_THREAD_LINK_PATTERN:-'^https://claude\.ai/code/project/[A-Za-z0-9_]+\?thread=[A-Za-z0-9_]+$'}
+# The headings of the pull request body's sections that say how to test it and
+# name it in the owner's words.
+TEST_HEADING=${PREVIEW_TEST_HEADING:-À tester}
+SUMMARY_HEADING=${PREVIEW_SUMMARY_HEADING:-Aperçu}
+# The compose policy check the server's root installed; when it is missing,
+# this repository's copy.
+COMPOSE_POLICY_SYSTEM=${PREVIEW_COMPOSE_POLICY:-/usr/local/lib/capi/check-compose-policy.sh}
+GITHUB_API=${PREVIEW_GITHUB_API:-https://api.github.com}
+GITHUB_RAW=${PREVIEW_GITHUB_RAW:-https://raw.githubusercontent.com}
+# A merge token expiring within this many days is shown on the panel.
+TOKEN_WARN_DAYS=${PREVIEW_TOKEN_WARN_DAYS:-31}
+# Seconds the timer waits after a sync before the next one (its
+# OnUnitInactiveSec), for the panel's countdown. Set both together.
+SYNC_EVERY=${PREVIEW_SYNC_EVERY:-30}
+
+REQUESTS_DIR=$ROOT/requests
+PUBLIC_DIR=$ROOT/public
+GITHUB_ENV_FILE=$ROOT/github.env
+# When this sync looked at GitHub (set by `sync`); kept from the previous
+# index by the other commands.
+CHECKED_AT=
+
+log() { printf '[apercus %s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+
+usage() {
+  echo "usage: $0 sync | apply | remove <project> <pull request number>" >&2
+  exit 2
+}
+
+valid_number() { [[ $1 =~ ^[1-9][0-9]{0,5}$ ]]; }
+# No dash: <project>-pr-<n> then reads one way only.
+valid_project() { [[ $1 =~ ^[a-z][a-z0-9]{0,19}$ ]]; }
+
+# The projects of this server, one name per line.
+projects() {
+  local conf name
+  for conf in "$PROJECTS_DIR"/*.conf; do
+    [[ -f $conf ]] || continue
+    name=$(basename "$conf" .conf)
+    if valid_project "$name"; then echo "$name"; else log "ignored project file $name.conf" >&2; fi
+  done
+}
+
+# project_paths NAME — where that project's previews live.
+project_paths() {
+  PROJECT=$1
+  PREVIEWS_DIR=$ROOT/$PROJECT
+  # Titles and labels of the open pull requests, for the index.
+  PULLS_META=$PREVIEWS_DIR/.pulls.json
+  # Pull requests whose images are being built, or failed to build.
+  BUILDS=$PREVIEWS_DIR/.builds.json
+  # GitHub's answers and their ETags, kept between runs.
+  CACHE_DIR=$PREVIEWS_DIR/.cache
+  # What `plan` found worth a slot, then what lib/allocate.py kept.
+  PLAN=$PREVIEWS_DIR/.plan
+  KEEP=$PREVIEWS_DIR/.keep
+  # The project's compose files, from its main branch.
+  FILES_DIR=$PREVIEWS_DIR/.compose
+}
+
+# load_project NAME — reads projects/NAME.conf. Always in a subshell, so that
+# nothing of a project reaches the next one.
+load_project() {
+  LABEL=$1 REPO='' REGISTRY='' IMAGES='' SERVICES='' COMPOSE_FILES=() VERSION_VARS=''
+  SETUP=() RESET='' HEALTH_SERVICE=web HEALTH_URL=http://localhost:3000/api/health
+  FORBIDDEN_ALIASES='' FORBIDDEN_SERVICES='' LOOKS='local=💻 Dév' DEFAULT_LOOK=local
+  PREVIEW_WORKFLOW=preview.yml MAIN_BRANCH=main
+  # shellcheck source=/dev/null
+  source "$PROJECTS_DIR/$1.conf"
+  project_paths "$1"
+  if [[ -z $REPO || -z $REGISTRY || -z $IMAGES || -z $SERVICES || -z $VERSION_VARS || ${#COMPOSE_FILES[@]} -eq 0 ||
+    ! -f $PROJECTS_DIR/$1.env ]]; then
+    log "$1: incomplete project file"
+    return 1
+  fi
+  mkdir -p "$PREVIEWS_DIR"
+}
+
+# github_get NAME PATH — a GET on GitHub's public API, without a token. The
+# answer and its ETag are kept in $CACHE_DIR/NAME.*: an unchanged answer
+# (304) is read from there and does not count against the hourly limit, so
+# `sync` can run every 30 seconds.
+github_get() {
+  local name=$1 path=$2 body=$CACHE_DIR/$1.json etag=$CACHE_DIR/$1.etag tmp headers status
+  local args=(-sS --max-time 30 -H 'Accept: application/vnd.github+json')
+  mkdir -p "$CACHE_DIR"
+  if [[ -s $body ]] && grep -Eqx '(W/)?"[0-9A-Za-z]{1,128}"' "$etag" 2>/dev/null; then
+    args+=(-H "If-None-Match: $(cat "$etag")")
+  fi
+  tmp=$(mktemp "$CACHE_DIR/.$name.XXXXXX")
+  headers=$(mktemp "$CACHE_DIR/.$name.headers.XXXXXX")
+  status=$(curl "${args[@]}" -o "$tmp" -D "$headers" -w '%{http_code}' "$GITHUB_API$path") || status=000
+  case $status in
+    200)
+      tr -d '\r' <"$headers" | sed -n 's/^[Ee][Tt][Aa][Gg]: *//p' | tail -n 1 >"$etag"
+      mv -f "$tmp" "$body"
+      ;;
+    304) rm -f "$tmp" ;;
+    *)
+      rm -f "$tmp" "$headers"
+      return 1
+      ;;
+  esac
+  rm -f "$headers"
+  cat "$body"
+}
+
+# Open pull requests worth a preview, one line each, those labelled `visuel`
+# first, then the most recently updated: `<number> <head commit>`. Their
+# titles and labels go to $PULLS_META. PREVIEW_PULLS_DIR replaces the API
+# (tests).
+open_pulls() {
+  local json
+  if [[ -n ${PREVIEW_PULLS_DIR:-} ]]; then
+    json=$(cat "$PREVIEW_PULLS_DIR/$PROJECT.json") || return 1
+  else
+    json=$(github_get pulls "/repos/$REPO/pulls?state=open&per_page=100") || return 1
+  fi
+  REPO=$REPO MAX_AGE_DAYS=$MAX_AGE_DAYS META=$PULLS_META THREAD_LINK_PATTERN=$THREAD_LINK_PATTERN \
+    TEST_HEADING=$TEST_HEADING SUMMARY_HEADING=$SUMMARY_HEADING python3 -I "$LIB/pulls.py" <<<"$json"
+}
+
+image_exists() {
+  local image
+  for image in $IMAGES; do
+    docker manifest inspect "$REGISTRY/$image:$1" >/dev/null 2>&1 || return 1
+  done
+}
+
+# prune_images — removes this host's preview images that no preview runs
+# those of a removed preview, of a commit replaced by a
+# newer one, of a failed deploy. Only `pr-<n>-<commit>` tags of $IMAGES are
+# looked at, so staging (`sha-…`) and production (`v…`) images never are; an
+# image a container still uses is refused by docker and kept. Never fails:
+# what is left is tried again on the next run.
+prune_images() {
+  local dir n version keep=' ' image refs ref removed=0 kept=0
+  for dir in "$PREVIEWS_DIR"/pr-*; do
+    [[ -d $dir ]] || continue
+    n=${dir##*/pr-}
+    valid_number "$n" || continue
+    version=$(running_version "$n")
+    [[ -z $version ]] || keep+="$version "
+  done
+  for image in $IMAGES; do
+    if ! refs=$(docker image ls --format '{{.Repository}}:{{.Tag}}' "$REGISTRY/$image" 2>/dev/null); then
+      log "could not list the $image images"
+      continue
+    fi
+    while read -r ref; do
+      [[ $ref == "$REGISTRY/$image:"* ]] || continue
+      version=${ref##*:}
+      [[ $version =~ ^pr-[1-9][0-9]{0,5}-[0-9a-f]{7,40}$ && $keep != *" $version "* ]] || continue
+      if docker image rm "$ref" >/dev/null 2>&1; then
+        removed=$((removed + 1))
+      else
+        kept=$((kept + 1))
+      fi
+    done <<<"$refs"
+  done
+  ((removed == 0)) || log "removed $removed preview image(s)"
+  ((kept == 0)) || log "could not remove $kept preview image(s); next run tries again"
+  return 0
+}
+
+# The image tag a preview runs, empty when there is none.
+running_version() {
+  sed -n 's/^PREVIEW_VERSION=//p' "$PREVIEWS_DIR/pr-$1/.env" 2>/dev/null | tail -n 1 || true
+}
+
+# The image tag whose deploy last failed, empty when none: it is not tried
+# again until the pull request gets a new commit.
+failed_version() {
+  cat "$PREVIEWS_DIR/pr-$1/.failed" 2>/dev/null || true
+}
+
+# compose_policy COMPOSE-ARGS... — the policy check on that
+# configuration, in the current directory, every profile on: no privileged
+# container, host namespace, added capability, bind mount (but the panel's
+# own files) or Docker socket. Non-zero when it refuses it.
+compose_policy() {
+  local check
+  if [[ -f $COMPOSE_POLICY_SYSTEM ]]; then
+    check=$COMPOSE_POLICY_SYSTEM
+  elif [[ -f $LIB/check-compose-policy.sh ]]; then
+    check=$LIB/check-compose-policy.sh
+  else
+    log "warning: no compose policy check installed"
+    return 0
+  fi
+  bash "$check" "$@"
+}
+
+# fetch_compose_files — the project's compose files from its main branch, in
+# $FILES_DIR. A file GitHub does not give keeps its previous copy. For the
+# tests, GITHUB_RAW may be a folder.
+fetch_compose_files() {
+  local file target tmp
+  mkdir -p "$FILES_DIR"
+  for file in "${COMPOSE_FILES[@]}"; do
+    target=$FILES_DIR/$(basename "$file")
+    tmp=$target.tmp
+    if [[ $GITHUB_RAW == /* ]]; then
+      cp "$GITHUB_RAW/$REPO/$MAIN_BRANCH/$file" "$tmp" 2>/dev/null
+    else
+      curl -fsS --max-time 30 -o "$tmp" "$GITHUB_RAW/$REPO/$MAIN_BRANCH/$file"
+    fi && [[ -s $tmp ]] && mv -f "$tmp" "$target" && continue
+    log "$PROJECT: could not read $file"
+    [[ -f $target ]] || return 1
+  done
+}
+
+# install_compose_files N — main's compose files into the preview's folder.
+install_compose_files() {
+  local dir=$PREVIEWS_DIR/pr-$1 file name
+  for file in "${COMPOSE_FILES[@]}"; do
+    name=$(basename "$file")
+    cp "$FILES_DIR/$name" "$dir/$name.tmp" && mv -f "$dir/$name.tmp" "$dir/$name" || return 1
+  done
+}
+
+# with_version VERSION COMMAND... — runs it with the variables that carry the
+# project's image tag.
+with_version() {
+  local version=$1 name
+  shift
+  (
+    for name in $VERSION_VARS; do export "$name=$version"; done
+    "$@"
+  )
+}
+
+# compose_args N — compose's project name and files, in ARGS.
+compose_args() {
+  local file
+  ARGS=(-p "$PROJECT-pr-$1")
+  for file in "${COMPOSE_FILES[@]}"; do ARGS+=(-f "$(basename "$file")"); done
+}
+
+compose_in() {
+  local n=$1 version ARGS
+  shift
+  # A stopped preview (failed deploy) has an empty version in its .env, which
+  # the compose files require: a placeholder lets `down` and `config` still
+  # read them. Nothing is pulled or started with it.
+  version=$(running_version "$n")
+  compose_args "$n"
+  (cd "$PREVIEWS_DIR/pr-$n" && with_version "${version:-stopped}" docker compose "${ARGS[@]}" "$@")
+}
+
+# write_env N VERSION — the preview's .env, from projects/<name>.env: a value
+# is made once (its secrets with it) and kept; a variable added to the
+# template since reaches the previews made before it. What the engine owns
+# (the version, the network) is written every time.
+write_env() {
+  local n=$1 version=$2 env=$PREVIEWS_DIR/pr-$1/.env tmp line key name
+  tmp=$(umask 077 && mktemp "$env.XXXXXX")
+  [[ ! -f $env ]] || cat "$env" >"$tmp"
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ ^([A-Z][A-Z0-9_]*)= ]] || continue
+    key=${BASH_REMATCH[1]}
+    ! grep -q "^$key=" "$tmp" || continue
+    line=${line//'{{number}}'/$n}
+    line=${line//'{{url}}'/https://$PROJECT-pr-$n.$DOMAIN}
+    if [[ $line == *'{{secret}}'* ]]; then line=${line//'{{secret}}'/$(openssl rand -hex 32)}; fi
+    printf '%s\n' "$line" >>"$tmp"
+  done < <(
+    printf 'PREVIEW_NUMBER={{number}}\nDB_VOLUME=%s-pr-{{number}}_db_data\n' "$PROJECT"
+    printf 'PREVIEW_APP_ENVIRONMENT=%s\nPREVIEW_AUTO_SIGN_IN=true\n' "$DEFAULT_LOOK"
+    cat "$PROJECTS_DIR/$PROJECT.env"
+  )
+  for name in $VERSION_VARS PREVIEW_VERSION PREVIEW_NETWORK; do
+    sed -i "/^$name=/d" "$tmp"
+  done
+  for name in $VERSION_VARS PREVIEW_VERSION; do printf '%s=%s\n' "$name" "$version" >>"$tmp"; done
+  printf 'PREVIEW_NETWORK=%s\n' "$NETWORK" >>"$tmp"
+  mv -f "$tmp" "$env"
+}
+
+healthy() {
+  compose_in "$1" exec -T "$HEALTH_SERVICE" node -e \
+    "fetch('$HEALTH_URL',{signal:AbortSignal.timeout(10000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" \
+    >/dev/null 2>&1
+}
+
+# on_shared_network — whether the compose configuration on stdin declares
+# $SHARED_NETWORK (a top-level network by that name or key): `config` lists
+# only the networks a service joins.
+on_shared_network() {
+  awk -v net="$SHARED_NETWORK" '
+    /^networks:/ { top = 1; next }
+    /^[^ #]/ { top = 0 }
+    top && $0 ~ "^  " net ":" { found = 1 }
+    top && $1 == "name:" && $2 == net { found = 1 }
+    END { exit !found }'
+}
+
+# run_step N "SERVICE COMMAND..." — a one-off command of the project's file.
+run_step() {
+  local n=$1 words
+  read -ra words <<<"$2"
+  compose_in "$n" run --rm -T "${words[@]}"
+}
+
+setup() {
+  local step
+  for step in "${SETUP[@]}"; do run_step "$1" "$step" || return 1; done
+}
+
+# refused N VERSION CONFIG — whether that configuration may not run here, and
+# why: it answers in another app's name, joins production's network, fails the
+# compose policy, or starts a service the project forbids.
+refused() {
+  local n=$1 version=$2 config=$3 alias service services ARGS
+  while read -r alias; do
+    if [[ " $FORBIDDEN_ALIASES " == *" $alias "* ]] ||
+      [[ $alias =~ ^[a-z0-9]+-pr-[0-9]+-web$ && $alias != "$PROJECT-pr-$n-web" ]]; then
+      log "$PROJECT-pr-$n: refused, web would answer as $alias"
+      return 0
+    fi
+  done < <(sed -n 's/^[[:space:]]*- "\{0,1\}\([A-Za-z0-9_.-]*\)"\{0,1\}$/\1/p' <<<"$config")
+  if on_shared_network <<<"$config"; then
+    log "$PROJECT-pr-$n: refused, it would join the $SHARED_NETWORK network"
+    return 0
+  fi
+  compose_args "$n"
+  if ! (cd "$PREVIEWS_DIR/pr-$n" && with_version "$version" compose_policy -- "${ARGS[@]}"); then
+    log "$PROJECT-pr-$n: refused by the compose policy"
+    return 0
+  fi
+  services=$(compose_in "$n" config --services) || return 0
+  for service in $FORBIDDEN_SERVICES; do
+    if grep -qx -- "$service" <<<"$services"; then
+      log "$PROJECT-pr-$n: refused, $service never runs in a preview"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# deploy N VERSION — returns non-zero (and stops the preview) on failure.
+deploy() {
+  local n=$1 version=$2 dir=$PREVIEWS_DIR/pr-$1 config i
+  log "$PROJECT-pr-$n: deploying $version (was: $(running_version "$n"))"
+  mkdir -p "$dir"
+  # Without main's compose files nothing is tried: the next run does.
+  install_compose_files "$n" || { log "$PROJECT-pr-$n: no compose files"; return 1; }
+  write_env "$n" "$version"
+  settings_to_env "$n" || true
+
+  # shellcheck disable=SC2086 # SERVICES: one service per word
+  if ! config=$(compose_in "$n" config); then
+    log "$PROJECT-pr-$n: invalid compose configuration"
+  elif refused "$n" "$version" "$config"; then
+    :
+  elif compose_in "$n" pull $SERVICES && setup "$n" && compose_in "$n" up -d --remove-orphans; then
+    for ((i = 1; i <= HEALTH_RETRIES; i++)); do
+      if healthy "$n"; then
+        log "$PROJECT-pr-$n: $version is up at https://$PROJECT-pr-$n.$DOMAIN"
+        rm -f "${dir:?}/.failed"
+        return 0
+      fi
+      sleep "$HEALTH_INTERVAL"
+    done
+    log "$PROJECT-pr-$n: still unhealthy after $HEALTH_RETRIES checks"
+  else
+    log "$PROJECT-pr-$n: deploy step failed"
+  fi
+  # Free the memory and remember the failure: the next commit of the pull
+  # request is tried, not this one again.
+  compose_in "$n" down --remove-orphans || true
+  write_env "$n" ""
+  echo "$version" >"$dir/.failed"
+  return 1
+}
+
+# volumes_of N — the volumes of that preview left on this host.
+volumes_of() {
+  docker volume ls -q --filter "name=$PROJECT-pr-$1_" 2>/dev/null | grep "^$PROJECT-pr-$1_" || true
+}
+
+remove() {
+  local n=$1 volume
+  valid_number "$n" || usage
+  local dir=${PREVIEWS_DIR:?}/pr-${n:?}
+  log "$PROJECT-pr-$n: removing"
+  # Without its files, or when they cannot be read, by the project's name:
+  # the directory goes below, so a volume left now would never be seen again.
+  if ((${#COMPOSE_FILES[@]} == 0)) || ! [[ -f $dir/.env && -f $dir/$(basename "${COMPOSE_FILES[0]}") ]] ||
+    ! compose_in "$n" down -v --remove-orphans; then
+    docker compose -p "$PROJECT-pr-$n" down --remove-orphans
+    for volume in $(printf '%s\n' "$PROJECT-pr-${n}_db_data" "$(volumes_of "$n")" | sort -u); do
+      docker volume rm -f "$volume" >/dev/null
+    done
+  fi
+  rm -rf -- "${PREVIEWS_DIR:?}/pr-${n:?}"
+  rm -f -- "${REQUESTS_DIR:?}/${PROJECT:?}-pr-${n:?}.json"
+}
+
+# The settings asked for pull request N, checked against the allow-list:
+# `<look> <autoSignIn> <reset id> <number of settings dropped>`. A missing or
+# unreadable request gives the defaults; an unknown key or value is dropped
+# (and counted, never its text).
+requested_settings() {
+  REQUEST=$REQUESTS_DIR/$PROJECT-pr-$1.json LOOKS=$LOOKS DEFAULT_LOOK=$DEFAULT_LOOK python3 -I "$LIB/settings.py"
+}
+
+# env_value N KEY — a value of the preview's .env.
+env_value() {
+  sed -n "s/^$2=//p" "$PREVIEWS_DIR/pr-$1/.env" 2>/dev/null | tail -n 1 || true
+}
+
+# settings_to_env N — writes the asked look and sign-in to the preview's
+# .env; succeeds only when something changed.
+settings_to_env() {
+  local n=$1 env=$PREVIEWS_DIR/pr-$1/.env look auto reset dropped tmp
+  [[ -f $env ]] || return 1
+  read -r look auto reset dropped < <(requested_settings "$n")
+  if ((dropped)); then
+    log "$PROJECT-pr-$n: ignored $dropped setting(s) outside the allow-list"
+  fi
+  if [[ $(env_value "$n" PREVIEW_APP_ENVIRONMENT) == "$look" &&
+    $(env_value "$n" PREVIEW_AUTO_SIGN_IN) == "$auto" ]]; then
+    return 1
+  fi
+  tmp=$(umask 077 && mktemp "$env.XXXXXX")
+  grep -v -e '^PREVIEW_APP_ENVIRONMENT=' -e '^PREVIEW_AUTO_SIGN_IN=' "$env" >"$tmp" || true
+  printf 'PREVIEW_APP_ENVIRONMENT=%s\nPREVIEW_AUTO_SIGN_IN=%s\n' "$look" "$auto" >>"$tmp"
+  mv -f "$tmp" "$env"
+  log "$PROJECT-pr-$n: settings look=$look autoSignIn=$auto"
+}
+
+# requested_merge N — the merge asked for pull request N, checked against the
+# allow-list: `<id> <sha> <client address>`, or `- - -` when none (a missing,
+# unreadable or invalid request asks nothing).
+requested_merge() {
+  REQUEST=$REQUESTS_DIR/$PROJECT-pr-$1.json python3 -I "$LIB/merge_request.py"
+}
+
+# github_env KEY — a value of $GITHUB_ENV_FILE, empty when missing. Read as
+# data, never sourced.
+github_env() {
+  sed -n "s/^$1=//p" "$GITHUB_ENV_FILE" 2>/dev/null | tail -n 1 || true
+}
+
+# owner_asked ADDRESS — whether `tailscale whois` names the owner's login for
+# that tailnet address. Fails closed: no login set, no address, no tailscale.
+owner_asked() {
+  local address=$1 owner whois
+  owner=${PREVIEW_OWNER_LOGIN:-$(github_env PREVIEW_OWNER_LOGIN)}
+  [[ -n $owner && $address != - ]] || return 1
+  whois=$(tailscale whois --json "$address" 2>/dev/null) || return 1
+  OWNER=$owner python3 -I "$LIB/owner.py" <<<"$whois"
+}
+
+# graphql BODY_FILE — POSTs a GraphQL request with the owner's token and
+# prints the answer. The token goes to curl through its standard input (a
+# config), never on a command line, in a file of ours or in a log.
+graphql() {
+  local token
+  token=$(github_env GITHUB_TOKEN)
+  [[ -n $token ]] || return 1
+  printf 'header = "Authorization: Bearer %s"\n' "$token" |
+    curl -sS --max-time 30 -K - -H 'Content-Type: application/json' \
+      -H 'Accept: application/vnd.github+json' --data-binary "@$1" "$GITHUB_API/graphql"
+}
+
+# merge_outcome N ID OUTCOME — the card's answer, read by write_index.
+merge_outcome() {
+  printf '{"id": "%s", "outcome": "%s", "at": "%s"}\n' "$2" "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    >"$PREVIEWS_DIR/pr-$1/.merge"
+  log "$PROJECT-pr-$1: merge $3"
+}
+
+# review_sha N — the tested commit of a preview waiting for review: the head
+# commit of its pull request when that is the one running, empty when a newer
+# commit is pushed, `-` when the pull request does not wait for review.
+review_sha() {
+  N=$1 META=$PULLS_META VERSION=$(running_version "$1") REVIEW_LABELS=$REVIEW_LABELS python3 -I "$LIB/review_sha.py"
+}
+
+# merge N — the merge asked from the panel for pull request N, once per id.
+merge() {
+  local n=$1 dir=$PREVIEWS_DIR/pr-$1 id sha client body answer done_id tested
+  read -r id sha client < <(requested_merge "$n")
+  [[ $id != - ]] || return 0
+  done_id=$(sed -n 's/^{"id": "\([0-9a-z]*\)".*/\1/p' "$dir/.merge" 2>/dev/null || true)
+  [[ $id != "$done_id" ]] || return 0
+  if [[ $id == invalid ]]; then
+    # Counted, never copied: the next valid request is read as usual.
+    [[ $done_id == invalid ]] || merge_outcome "$n" invalid refused
+    return 0
+  fi
+  tested=$(review_sha "$n")
+  if [[ $tested == - ]]; then
+    merge_outcome "$n" "$id" refused
+    return 0
+  fi
+  if [[ $sha != "$tested" ]]; then
+    merge_outcome "$n" "$id" new-commit
+    return 0
+  fi
+  if ! owner_asked "$client"; then
+    merge_outcome "$n" "$id" refused
+    return 0
+  fi
+  if [[ -z $(github_env GITHUB_TOKEN) ]]; then
+    merge_outcome "$n" "$id" no-token
+    return 0
+  fi
+  # Recorded before GitHub is called: a request is never sent twice, even
+  # when this run is stopped halfway.
+  merge_outcome "$n" "$id" sending
+  body=$(mktemp)
+  # The pull request's node id, then auto-merge bound to the tested commit;
+  # a pull request already mergeable (clean status) is merged at once, bound
+  # to the same commit.
+  # shellcheck disable=SC2016 # $o, $p…: GraphQL variables, not the shell's
+  OWNER=${REPO%%/*} NAME=${REPO#*/} N=$n python3 -I "$LIB/merge_query.py" >"$body"
+  answer=$(graphql "$body" | SHA=$sha python3 -I "$LIB/merge_target.py" || echo failed)
+  if [[ $answer != "id "* ]]; then
+    rm -f "$body"
+    merge_outcome "$n" "$id" "$answer"
+    return 0
+  fi
+  # shellcheck disable=SC2016 # $o, $p…: GraphQL variables, not the shell's
+  answer=$(PR_ID=${answer#id } SHA=$sha BODY=$body python3 -I "$LIB/merge_mutation.py" && graphql "$body.enablePullRequestAutoMerge" | python3 -I "$LIB/merge_enabled.py" || echo failed)
+  if [[ $answer == clean ]]; then
+    answer=$(graphql "$body.mergePullRequest" | python3 -I "$LIB/merge_merged.py" || echo failed)
+  fi
+  rm -f "$body" "$body".*
+  merge_outcome "$n" "$id" "$answer"
+}
+
+# apply_project — the asked settings of every running preview: the containers whose
+# variables changed are recreated, a new reset id reseeds the demo data.
+apply_project() {
+  local dir n look auto reset dropped failed=0
+  for dir in "$PREVIEWS_DIR"/pr-*; do
+    [[ -d $dir ]] || continue
+    n=${dir##*/pr-}
+    valid_number "$n" || continue
+    [[ -n $(running_version "$n") ]] || continue
+    if settings_to_env "$n"; then
+      fetch_compose_files || true
+      # Main's files, as on a deploy: a fix to the override reaches a preview
+      # whose pull request has no new commit since.
+      install_compose_files "$n"
+      # shellcheck disable=SC2086 # one service per word
+      compose_in "$n" up -d --no-deps $SERVICES || {
+        log "$PROJECT-pr-$n: could not apply the settings"
+        failed=1
+      }
+    fi
+    read -r look auto reset dropped < <(requested_settings "$n")
+    if [[ -n $RESET && $reset != - && $reset != "$(cat "$dir/.reset" 2>/dev/null || true)" ]]; then
+      # Recorded first: a reset that fails is not retried on every run.
+      echo "$reset" >"$dir/.reset"
+      if run_step "$n" "$RESET"; then
+        log "$PROJECT-pr-$n: fresh demo data"
+      else
+        log "$PROJECT-pr-$n: demo data reset failed"
+        failed=1
+      fi
+    fi
+    merge "$n" || failed=1
+  done
+  return "$failed"
+}
+
+# publish_logo — the project's logo (projects/<name>.svg or .png, optional),
+# where the panel serves it from. Prints its file name.
+publish_logo() {
+  local extension target
+  [[ -d $PUBLIC_DIR ]] || return 0
+  mkdir -p "$PUBLIC_DIR/logos"
+  for extension in svg png; do
+    [[ -f $PROJECTS_DIR/$PROJECT.$extension ]] || continue
+    target=$PUBLIC_DIR/logos/$PROJECT.$extension
+    cmp -s "$PROJECTS_DIR/$PROJECT.$extension" "$target" ||
+      install -m 644 "$PROJECTS_DIR/$PROJECT.$extension" "$target" || return 0
+    echo "$PROJECT.$extension"
+    return 0
+  done
+}
+
+# write_index — this project's part of the index, then the whole of it.
+write_index() {
+  PREVIEWS_DIR=$PREVIEWS_DIR PROJECT=$PROJECT LABEL=$LABEL LOGO=$(publish_logo) META=$PULLS_META DOMAIN=$DOMAIN REPO=$REPO \
+    BUILDS=$BUILDS REVIEW_LABELS=$REVIEW_LABELS THREAD_LINK_PATTERN=$THREAD_LINK_PATTERN \
+    LOOKS=$LOOKS DEFAULT_LOOK=$DEFAULT_LOOK python3 -I "$LIB/index.py"
+  merge_index
+}
+
+# merge_index — $PUBLIC_DIR/index.json: every project's part, in one file.
+merge_index() {
+  [[ -d $PUBLIC_DIR ]] || return 0
+  # shellcheck disable=SC2046 # one name per word, checked by `projects`
+  ROOT=$ROOT PUBLIC_DIR=$PUBLIC_DIR CHECKED_AT=$CHECKED_AT SYNC_EVERY=$SYNC_EVERY \
+    TOKEN_EXPIRES=$(github_env GITHUB_TOKEN_EXPIRES) TOKEN_WARN_DAYS=$TOKEN_WARN_DAYS \
+    TOKEN_SET=$([[ -n $(github_env GITHUB_TOKEN) ]] && echo 1) \
+    python3 -I "$LIB/merge_index.py" $(projects)
+}
+
+write_indexes() {
+  each write_index || true
+  merge_index
+}
+
+# panel — keeps the panel running, once its .env exists (one-time setup).
+panel() {
+  local revision args=(-p apercus-panel --env-file "$ROOT/panel.env" -f compose.yml)
+  [[ -f $ROOT/panel.env ]] || return 0
+  # A new revision of its files recreates the container: node reads them
+  # once, at start.
+  revision=$(cd "$PANEL_DIR" && cat compose.yml server.mjs panel.css | sha256sum | cut -c1-16)
+  export PANEL_REVISION=$revision PREVIEW_NETWORK=$NETWORK APERCUS_ROOT=$ROOT PREVIEW_DOMAIN=$DOMAIN
+  # Its only bind mounts: its own files, and the folders it serves and writes.
+  if ! (cd "$PANEL_DIR" && compose_policy \
+    --allow-bind "$PANEL_DIR/server.mjs" --allow-bind "$PANEL_DIR/panel.css" \
+    --allow-bind "$PUBLIC_DIR" --allow-bind "$REQUESTS_DIR" -- "${args[@]}"); then
+    log "panel: refused by the compose policy"
+    return 1
+  fi
+  (cd "$PANEL_DIR" && docker compose "${args[@]}" up -d --remove-orphans --quiet-pull) >/dev/null ||
+    { log "panel: could not start"; return 1; }
+}
+
+# The pull request numbers of this project's volumes on this host.
+orphan_volumes() {
+  docker volume ls -q --filter "name=$PROJECT-pr-" 2>/dev/null |
+    sed -n "s/^$PROJECT-pr-\([1-9][0-9]\{0,5\}\)_.*\$/\1/p" | sort -u || true
+}
+
+# builds N:SHA... — writes $BUILDS: which of these pull requests (open, no
+# images yet for their head commit) have that commit's image workflow
+# queued or running (`building`, with its start) or failed (`build-failed`).
+# Asked of GitHub only when there is one; an unreadable answer keeps the
+# previous file. PREVIEW_RUNS_DIR replaces the API (tests).
+builds() {
+  local json
+  if (($# == 0)); then
+    echo '{}' >"$BUILDS"
+    return 0
+  fi
+  if [[ -n ${PREVIEW_RUNS_DIR:-} ]]; then
+    json=$(cat "$PREVIEW_RUNS_DIR/$PROJECT.json")
+  else
+    json=$(github_get runs "/repos/$REPO/actions/workflows/$PREVIEW_WORKFLOW/runs?event=pull_request&per_page=50") ||
+      { log "could not read the image builds"; return 0; }
+  fi
+  WAITING="$*" OUT=$BUILDS python3 -I "$LIB/builds.py" <<<"$json"
+}
+
+# plan — the pull requests of this project worth a preview, best first, in
+# $PLAN: `<number> <commit> keep|deploy <visual 0|1> <updated>`. When GitHub
+# does not answer, one `hold <running previews>` line: the project is left as
+# it is, and its previews keep their slots.
+plan() {
+  local pulls n sha visual updated version found=0 waiting=() dir held=0
+  # Left by a run that was stopped halfway: this run decides again.
+  rm -f "${PREVIEWS_DIR:?}"/pr-*/.deploying "${PREVIEWS_DIR:?}"/pr-*/.removing
+  : >"$PLAN"
+  if ! pulls=$(open_pulls); then
+    log "$PROJECT: could not read the open pull requests; nothing changed"
+    for dir in "$PREVIEWS_DIR"/pr-*; do
+      [[ ! -d $dir ]] || held=$((held + 1))
+    done
+    echo "hold $held" >"$PLAN"
+    return 1
+  fi
+  while read -r n sha visual updated; do
+    [[ -n ${n:-} ]] || continue
+    ((found < MAX_PREVIEWS)) || break
+    valid_number "$n" || continue
+    version=pr-$n-${sha:0:7}
+    if [[ $(running_version "$n") == "$version" || $(failed_version "$n") == "$version" ]]; then
+      echo "$n $sha keep $visual $updated" >>"$PLAN"
+    elif image_exists "$version"; then
+      echo "$n $sha deploy $visual $updated" >>"$PLAN"
+    else
+      waiting+=("$n:$sha")
+      # The new commit's images are still building: keep the running one.
+      [[ -n $(running_version "$n") ]] || continue
+      echo "$n $sha keep $visual $updated" >>"$PLAN"
+    fi
+    found=$((found + 1))
+  done <<<"$pulls"
+  builds "${waiting[@]}" || true
+}
+
+held() { grep -q '^hold ' "$PLAN" 2>/dev/null; }
+
+# kept N — whether pull request N of this project has a slot.
+kept() { grep -q "^$1 " "$KEEP" 2>/dev/null; }
+
+# mark — what this run removes and deploys, before it does: the index shows
+# them as being removed, and as starting.
+mark() {
+  local dir n action
+  if held; then return 0; fi
+  for dir in "$PREVIEWS_DIR"/pr-*; do
+    [[ -d $dir ]] || continue
+    n=${dir##*/pr-}
+    valid_number "$n" || continue
+    kept "$n" || : >"$dir/.removing"
+  done
+  while read -r n _ action _; do
+    [[ $action == deploy ]] || continue
+    mkdir -p "$PREVIEWS_DIR/pr-$n"
+    : >"$PREVIEWS_DIR/pr-$n/.deploying"
+  done <"$KEEP"
+}
+
+# clean — removes the previews without a slot, and the volumes left without
+# their preview (a removal that failed halfway).
+clean() {
+  local dir n failed=0
+  if held; then return 0; fi
+  for dir in "$PREVIEWS_DIR"/pr-*; do
+    [[ -f $dir/.removing ]] || continue
+    remove "${dir##*/pr-}" || failed=1
+  done
+  for n in $(orphan_volumes); do
+    if ! kept "$n" && [[ ! -e $PREVIEWS_DIR/pr-$n ]]; then
+      log "$PROJECT-pr-$n: volume left without its preview"
+      remove "$n" || failed=1
+    fi
+  done
+  return "$failed"
+}
+
+# deploy_kept — the kept pull requests whose images are new.
+deploy_kept() {
+  local n sha action failed=0 fetched=0
+  if held; then return 0; fi
+  while read -r n sha action _ <&3; do
+    [[ $action == deploy ]] || continue
+    if ((!fetched)); then
+      fetch_compose_files || failed=1
+      fetched=1
+    fi
+    deploy "$n" "pr-$n-${sha:0:7}" || failed=1
+    rm -f "${PREVIEWS_DIR:?}/pr-${n:?}/.deploying"
+    write_index
+  done 3<"$KEEP"
+  return "$failed"
+}
+
+# each FUNCTION — runs it for every project, each in its own subshell; fails
+# when one did, after the others ran.
+each() {
+  local name failed=0
+  for name in $(projects); do
+    (load_project "$name" && "$1") || failed=1
+  done
+  return "$failed"
+}
+
+# forgotten — a project whose file is gone: its previews are removed.
+forgotten() {
+  local dir name preview failed=0
+  for dir in "$ROOT"/*/; do
+    name=$(basename "$dir")
+    if [[ ! -f $dir/.plan || -f $PROJECTS_DIR/$name.conf ]] || ! valid_project "$name"; then continue; fi
+    log "$name: no longer a project"
+    (
+      project_paths "$name"
+      COMPOSE_FILES=()
+      for preview in "$PREVIEWS_DIR"/pr-*; do
+        [[ ! -d $preview ]] || remove "${preview##*/pr-}" || exit 1
+      done
+      rm -f "${PREVIEWS_DIR:?}/.plan"
+    ) || failed=1
+  done
+  return "$failed"
+}
+
+sync() {
+  local failed=0
+  forgotten || failed=1
+  each plan || failed=1
+  # shellcheck disable=SC2046 # one name per word, checked by `projects`
+  ROOT=$ROOT MAX_PREVIEWS=$MAX_PREVIEWS python3 -I "$LIB/allocate.py" $(projects)
+  # Remove first, whatever the project, so the memory is free before anything
+  # starts.
+  each mark || failed=1
+  write_indexes
+  each clean || failed=1
+  write_indexes
+  each deploy_kept || failed=1
+  # Then the images no preview runs any more: every push brings new ones.
+  each prune_images || failed=1
+  # The index apply writes says this sync is over: the timer starts the next
+  # one SYNC_EVERY seconds after this run ends.
+  CHECKED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  apply || failed=1
+  panel || failed=1
+  return "$failed"
+}
+
+apply() {
+  local failed=0
+  each apply_project || failed=1
+  write_indexes
+  return "$failed"
+}
+
+remove_one() {
+  if ! valid_project "$1" || ! valid_number "$2"; then usage; fi
+  [[ -f $PROJECTS_DIR/$1.conf ]] || { echo "unknown project $1" >&2; exit 2; }
+  (load_project "$1" && remove "$2" && prune_images) && write_indexes
+}
+
+[[ -d $ROOT && -w $ROOT ]] || { echo "$ROOT is missing or not writable" >&2; exit 1; }
+exec 9>"$ROOT/.lock"
+flock -n 9 || { log "another run is in progress"; exit 0; }
+
+case ${1:-} in
+  sync) sync ;;
+  apply) apply ;;
+  remove) [[ $# -eq 3 ]] || usage; remove_one "$2" "$3" ;;
+  *) usage ;;
+esac

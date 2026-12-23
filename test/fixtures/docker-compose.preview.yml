@@ -1,0 +1,14 @@
+# A project's preview override, reduced to what the engine reads.
+name: capi-pr-${PREVIEW_NUMBER}
+services:
+  web:
+    networks: !override
+      default: {}
+      previews:
+        aliases:
+          - capi-pr-${PREVIEW_NUMBER}-web
+
+networks:
+  previews:
+    external: true
+    name: ${PREVIEW_NETWORK:-previews}

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C4DFF"/><stop offset="1" stop-color="#2A1170"/></linearGradient>
+<linearGradient id="sc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#E6DEFF"/></linearGradient>
+<filter id="sh" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#12053d" flood-opacity=".45"/></filter>
+</defs>
+<rect width="512" height="512" fill="url(#bg)"/>
+<g filter="url(#sh)">
+<rect x="118" y="132" width="150" height="260" rx="30" fill="#ffffff" fill-opacity=".28" transform="rotate(-14 193 262)"/>
+<rect x="244" y="132" width="150" height="260" rx="30" fill="#ffffff" fill-opacity=".28" transform="rotate(14 319 262)"/>
+<rect x="176" y="104" width="160" height="290" rx="32" fill="url(#sc)"/>
+</g>
+<rect x="200" y="140" width="112" height="16" rx="8" fill="#7C4DFF" fill-opacity=".35"/>
+<rect x="200" y="172" width="80" height="16" rx="8" fill="#7C4DFF" fill-opacity=".2"/>
+<rect x="200" y="210" width="112" height="70" rx="16" fill="#7C4DFF" fill-opacity=".18"/>
+<circle cx="336" cy="372" r="56" fill="#22C55E" stroke="#fff" stroke-width="12"/>
+<path d="M310 373 l18 18 l34 -36" fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

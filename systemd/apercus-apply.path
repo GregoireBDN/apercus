@@ -1,0 +1,11 @@
+# Runs apercus-apply.service as soon as the panel writes a request. The engine
+# only ever removes a closed preview's request there, so this does not loop.
+[Unit]
+Description=Pull request previews: watch the panel's requests
+
+[Path]
+PathChanged=/srv/apercus/requests
+Unit=apercus-apply.service
+
+[Install]
+WantedBy=paths.target
