@@ -690,3 +690,6 @@ if ((fails)); then
   exit 1
 fi
 echo "all checks passed"
+
+# The server's install script: here, so that CI runs it with the engine.
+bash "$here/test-install.sh"

@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# Sets the previews up on the server, in place of Capi's own
+# (/srv/capi-previews). Run there as root, once this repository's main is in
+# /srv/apercus/app (README.md):
+#
+#   bin/install INFRA         INFRA: a checkout of GregoireBDN/infra
+#   bin/install --undo        back to Capi's own, as it was
+#
+# In this order, so that nothing is stopped before what can be refused was:
+#
+#   1. checks: tools, the infra files, and that the server's own copies are a
+#      version git knows (never an edit made by hand)
+#   2. /srv/apercus: folders, panel.env, github.env (copied, never shown)
+#   3. Caddy and the portal: validated first, put back when refused. Caddy is
+#      recreated: every app answers again after a few seconds
+#   4. the old engine: timer off, its previews removed by its own script (the
+#      new one makes other passwords), its folder kept as capi-previews.old
+#   5. the new timer, and a first run
+#
+# Safe to run again: what is done is done again, or skipped.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+SRV=${APERCUS_SRV:-/srv}
+UNITS_DIR=${APERCUS_UNITS_DIR:-/etc/systemd/system}
+RUN_AS=${APERCUS_USER:-deploy}
+ROOT=$SRV/apercus
+OLD=$SRV/capi-previews
+BACKUP=$ROOT/before
+UNITS=(apercus.service apercus.timer apercus-apply.service apercus-apply.path)
+# In the infra repository, and on the server.
+INFRA_FILES=(caddy/Caddyfile caddy/compose.yml portal/config/services.yaml)
+
+step() { printf '\n== %s\n' "$*"; }
+die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
+
+# as USER COMMAND... — with that user's own home: docker's and git's sign-ins
+# are read from there.
+as() {
+  local user=$1
+  shift
+  if [[ $(id -un) == "$user" ]]; then
+    "$@"
+  else
+    runuser -u "$user" -- env HOME="$(getent passwd "$user" | cut -d: -f6)" "$@"
+  fi
+}
+
+caddy() { (cd "$SRV/caddy" && docker compose "$@"); }
+
+# infra_git ARGS... — git in the infra checkout, as the user who owns it.
+infra_git() { as "$(stat -c %U "$INFRA")" git -C "$INFRA" "$@"; }
+
+# known FILE — whether the server's copy of an infra file is one of the
+# versions of origin/main.
+known() {
+  local commit hash
+  hash=$(sha256sum <"$SRV/$1")
+  for commit in $(infra_git log --format=%H origin/main -- "$1"); do
+    [[ $(infra_git show "$commit:$1" 2>/dev/null | sha256sum) != "$hash" ]] || return 0
+  done
+  return 1
+}
+
+checks() {
+  local tool file
+  step "Checks"
+  for tool in docker git python3 openssl curl systemctl tailscale; do
+    command -v "$tool" >/dev/null || die "$tool is missing"
+  done
+  docker network inspect previews >/dev/null || die "the previews network is missing (infra bootstrap.sh)"
+  [[ -f $HERE/bin/apercus && $HERE == "$ROOT/app" ]] || die "this repository must be in $ROOT/app"
+  infra_git fetch -q origin main || die "could not fetch infra's main"
+  grep -q 'apercus-panel:8080' < <(infra_git show origin/main:caddy/Caddyfile) ||
+    die "infra's main has no route to the panel: merge its pull request first"
+  for file in "${INFRA_FILES[@]}"; do
+    [[ -f $SRV/$file ]] || die "$SRV/$file is missing"
+    known "$file" || die "$SRV/$file is not a version of infra's main: merge what the server runs first"
+  done
+  echo ok
+}
+
+folders() {
+  step "$ROOT"
+  install -d -o "$RUN_AS" -g "$(id -gn "$RUN_AS")" -m 755 "$ROOT" "$ROOT/public"
+  install -d -o "$RUN_AS" -g "$(id -gn "$RUN_AS")" -m 750 "$ROOT/requests"
+  printf 'PANEL_UID=%s\nPANEL_GID=%s\n' "$(id -u "$RUN_AS")" "$(id -g "$RUN_AS")" >"$ROOT/panel.env"
+  chmod 644 "$ROOT/panel.env"
+  # The merge token and the owner's login: the same keys as before.
+  if [[ ! -f $ROOT/github.env && -f $OLD/github.env ]]; then
+    install -o "$RUN_AS" -g "$(id -gn "$RUN_AS")" -m 600 "$OLD/github.env" "$ROOT/github.env"
+    echo "github.env copied"
+  fi
+}
+
+# put_back — Caddy and the portal as they were before the first run.
+put_back() {
+  local file
+  for file in "${INFRA_FILES[@]}"; do
+    [[ ! -f $BACKUP/$file ]] || cp "$BACKUP/$file" "$SRV/$file"
+  done
+}
+
+restart_edge() {
+  # Recreated only when its compose file changed; the Caddyfile is mounted.
+  caddy up -d && caddy exec -T caddy caddy reload --config /etc/caddy/Caddyfile &&
+    (cd "$SRV/portal" && docker compose restart homepage)
+}
+
+edge() {
+  local file
+  step "Caddy and the portal"
+  for file in "${INFRA_FILES[@]}"; do
+    if [[ ! -f $BACKUP/$file ]]; then
+      mkdir -p "$(dirname "$BACKUP/$file")"
+      cp -p "$SRV/$file" "$BACKUP/$file"
+    fi
+  done
+  # Written in place, never moved: the container mounts the file itself.
+  for file in "${INFRA_FILES[@]}"; do infra_git show "origin/main:$file" >"$SRV/$file"; done
+  if ! caddy exec -T caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || ! caddy config -q; then
+    put_back
+    die "Caddy refused the new files; the previous ones are back, nothing else changed"
+  fi
+  if ! restart_edge; then
+    put_back
+    restart_edge || true
+    die "Caddy or the portal did not restart; the previous files are back"
+  fi
+}
+
+# wait_for UNIT — until its current run is over (a deploy takes minutes).
+wait_for() {
+  local i
+  for ((i = 0; i < ${APERCUS_WAIT:-240}; i++)); do
+    [[ $(systemctl show -p ActiveState --value "$1") =~ ^(activating|active|deactivating)$ ]] || return 0
+    sleep 5
+  done
+  die "$1 is still running: try again later"
+}
+
+# remove_previews SCRIPT FOLDER ARGS... — every preview of an engine, by itself.
+remove_previews() {
+  local script=$1 folder=$2 dir
+  shift 2
+  for dir in "$folder"/pr-*; do
+    [[ $dir =~ /pr-[0-9]+$ && -d $dir ]] || continue
+    as "$RUN_AS" "$script" remove "$@" "${dir##*/pr-}"
+  done
+}
+
+old_engine() {
+  local left
+  step "Capi's own engine"
+  if [[ ! -d $OLD ]]; then
+    echo "already gone"
+    return 0
+  fi
+  [[ ! -e $OLD.old ]] || die "$OLD and $OLD.old both exist: look at them first"
+  systemctl disable --now capi-previews.timer capi-previews-apply.path
+  wait_for capi-previews.service
+  wait_for capi-previews-apply.service
+  remove_previews "$OLD/preview.sh" "$OLD"
+  docker compose -p capi-previews-panel down
+  left=$(docker volume ls -q --filter name=capi-pr-)
+  [[ -z $left ]] || die "volumes of the old previews are left: $left"
+  # Out of reach of its units and of Capi's staging deploy, both of which look
+  # for this folder.
+  mv "$OLD" "$OLD.old"
+}
+
+new_engine() {
+  local unit
+  step "The new engine"
+  for unit in "${UNITS[@]}"; do install -m 644 "$HERE/systemd/$unit" "$UNITS_DIR/$unit"; done
+  systemctl daemon-reload
+  systemctl enable --now apercus-apply.path apercus.timer
+  systemctl start --no-block apercus.service
+}
+
+undo() {
+  step "Back to Capi's own engine"
+  [[ -d $OLD.old || -d $OLD ]] || die "$OLD.old is missing: nothing to go back to"
+  systemctl disable --now apercus.timer apercus-apply.path || true
+  wait_for apercus.service
+  wait_for apercus-apply.service
+  if [[ -d $OLD.old ]]; then
+    remove_previews "$HERE/bin/apercus" "$ROOT/capi" capi
+    docker compose -p apercus-panel down
+    mv "$OLD.old" "$OLD"
+  fi
+  put_back
+  restart_edge
+  systemctl enable --now capi-previews.timer capi-previews-apply.path
+  systemctl start --no-block capi-previews.service
+  step "Done: the previews are back in a few minutes at https://capi-previews.gbodin.cloud"
+}
+
+[[ $EUID == 0 || -n ${APERCUS_TEST:-} ]] || die "run it as root"
+case ${1:-} in
+  --undo) cd / && undo ;;
+  '' | -*)
+    echo "usage: $0 INFRA_CHECKOUT | --undo" >&2
+    exit 2
+    ;;
+  *)
+    INFRA=$(readlink -f "$1")
+    [[ -d $INFRA/.git ]] || die "$1 is not a checkout of infra"
+    # Not a folder the other users cannot read.
+    cd /
+    checks
+    folders
+    edge
+    old_engine
+    new_engine
+    step "Done: https://apercus.gbodin.cloud, with the previews in a few minutes (journalctl -u apercus -f)"
+    ;;
+esac
