@@ -36,14 +36,14 @@ setup() {
   rm -rf -- "${work:?}/srv" "${work:?}/infra" "${work:?}/infra.git" "${work:?}/units"
   rm -f -- "${work:?}"/{calls,volumes,caddy-refuses}
   mkdir -p "$work"/{units,infra/caddy,infra/portal/config,srv/apercus/app}
-  echo 'old route' >"$work/infra/caddy/Caddyfile"
+  printf 'top\n\n\n\nold route\n\n\n\nbottom\n' >"$work/infra/caddy/Caddyfile"
   echo 'old compose' >"$work/infra/caddy/compose.yml"
   echo 'old tiles' >"$work/infra/portal/config/services.yaml"
   git init -q -b main "$work/infra"
   git -C "$work/infra" add -A
   infra_commit old
   cp -R "$work/infra/caddy" "$work/infra/portal" "$work/srv/"
-  echo 'reverse_proxy apercus-panel:8080' >"$work/infra/caddy/Caddyfile"
+  sed -i 's/^old route$/reverse_proxy apercus-panel:8080/' "$work/infra/caddy/Caddyfile"
   echo 'new compose' >"$work/infra/caddy/compose.yml"
   echo 'new tiles' >"$work/infra/portal/config/services.yaml"
   infra_commit new
@@ -92,9 +92,16 @@ check "a refused Caddyfile stops it" "[[ $? != 0 ]]"
 check "the previous files are back, the old engine untouched" 'grep -qx "old route" "$srv/caddy/Caddyfile" && [[ -d $srv/capi-previews/pr-12 ]] && ! grep -q "systemctl disable" "$work/calls"'
 
 setup
-echo 'edited by hand' >>"$srv/caddy/Caddyfile"
+echo 'another app, not in infra' >>"$srv/caddy/Caddyfile"
 run "$work/infra"
-check "a file edited on the server is never overwritten" "[[ $? != 0 ]] && grep -q 'edited by hand' \"\$srv/caddy/Caddyfile\" && [[ ! -e \$srv/apercus/public ]]"
+check "what the server has and infra has not is kept" "[[ $? == 0 ]] && grep -qx 'another app, not in infra' \"\$srv/caddy/Caddyfile\" && grep -q apercus-panel \"\$srv/caddy/Caddyfile\" && ! grep -qx 'old route' \"\$srv/caddy/Caddyfile\""
+run --undo
+check "undo: and still there after going back" 'grep -qx "another app, not in infra" "$srv/caddy/Caddyfile" && grep -qx "old route" "$srv/caddy/Caddyfile"'
+
+setup
+sed -i 's/^old route$/changed by hand/' "$srv/caddy/Caddyfile"
+run "$work/infra"
+check "a change by hand where the new route goes stops it, nothing done" "[[ $? != 0 ]] && grep -qx 'changed by hand' \"\$srv/caddy/Caddyfile\" && [[ ! -e \$srv/apercus/public ]] && ! grep -q systemctl \"\$work/calls\" 2>/dev/null"
 
 setup
 echo capi-pr-9_db_data >"$work/volumes"

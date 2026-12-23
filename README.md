@@ -94,7 +94,7 @@ sudo -u deploy -H git clone https://github.com/GregoireBDN/apercus /srv/apercus/
 sudo /srv/apercus/app/bin/install <copie du dépôt infra>
 ```
 
-`bin/install` remplace l'ancien système de Capi (`/srv/capi-previews`) : il vérifie tout d'abord, copie le jeton de fusion sans l'afficher, met à jour Caddy et le portail, retire les anciens aperçus, puis lance les nouveaux. Il s'arrête sans rien changer si un fichier du serveur a été modifié à la main.
+`bin/install` remplace l'ancien système de Capi (`/srv/capi-previews`) : il vérifie tout d'abord, copie le jeton de fusion sans l'afficher, met à jour Caddy et le portail, retire les anciens aperçus, puis lance les nouveaux. Dans les fichiers de Caddy et du portail, il n'ajoute que ce qui concerne les aperçus : ce que le serveur a en plus (une autre app) est gardé. Il s'arrête sans rien changer si ça ne s'applique pas proprement.
 
 - **Coupure** : Caddy redémarre, toutes les apps répondent de nouveau après quelques secondes. Les aperçus reviennent en quelques minutes, avec des données de démo neuves.
 - **Revenir en arrière** : `sudo /srv/apercus/app/bin/install --undo`. L'ancien dossier reste dans `/srv/capi-previews.old` ; à supprimer quand tout va bien.
