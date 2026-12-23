@@ -8,8 +8,8 @@
 #
 # In this order, so that nothing is stopped before what can be refused was:
 #
-#   1. checks: tools, the infra files, and that the server's own copies are a
-#      version git knows (never an edit made by hand)
+#   1. checks: tools, and that the previews' change fits the server's own
+#      Caddy and portal files (what else they hold is kept)
 #   2. /srv/apercus: folders, panel.env, github.env (copied, never shown)
 #   3. Caddy and the portal: validated first, put back when refused. Caddy is
 #      recreated: every app answers again after a few seconds
@@ -51,19 +51,28 @@ caddy() { (cd "$SRV/caddy" && docker compose "$@"); }
 # infra_git ARGS... — git in the infra checkout, as the user who owns it.
 infra_git() { as "$(stat -c %U "$INFRA")" git -C "$INFRA" "$@"; }
 
-# known FILE — whether the server's copy of an infra file is one of the
-# versions of origin/main.
-known() {
-  local commit hash
-  hash=$(sha256sum <"$SRV/$1")
-  for commit in $(infra_git log --format=%H origin/main -- "$1"); do
-    [[ $(infra_git show "$commit:$1" 2>/dev/null | sha256sum) != "$hash" ]] || return 0
+# prepare_edge — the server's Caddy and portal files with the previews'
+# change in them, in $MERGED: only what the commit of infra's main that brought
+# the panel's route changed, merged into the server's own copies. What the
+# server has and main has not (another app's route) stays. Changes nothing;
+# fails when a file cannot take the change by itself.
+prepare_edge() {
+  local commit file name
+  commit=$(infra_git log --format=%H -S'apercus-panel:8080' origin/main -- caddy/Caddyfile | tail -n 1)
+  [[ -n $commit ]] || die "infra's main has no route to the panel: merge its pull request first"
+  MERGED=$(mktemp -d)
+  for file in "${INFRA_FILES[@]}"; do
+    [[ -f $SRV/$file ]] || die "$SRV/$file is missing"
+    name=$MERGED/$(basename "$file")
+    infra_git show "$commit~1:$file" >"$name.before"
+    infra_git show "$commit:$file" >"$name.after"
+    git merge-file -p "$SRV/$file" "$name.before" "$name.after" >"$name" 2>/dev/null ||
+      die "$SRV/$file was changed where the previews' change goes: nothing done, show it to Claude"
   done
-  return 1
 }
 
 checks() {
-  local tool file
+  local tool
   step "Checks"
   for tool in docker git python3 openssl curl systemctl tailscale; do
     command -v "$tool" >/dev/null || die "$tool is missing"
@@ -71,12 +80,7 @@ checks() {
   docker network inspect previews >/dev/null || die "the previews network is missing (infra bootstrap.sh)"
   [[ -f $HERE/bin/apercus && $HERE == "$ROOT/app" ]] || die "this repository must be in $ROOT/app"
   infra_git fetch -q origin main || die "could not fetch infra's main"
-  grep -q 'apercus-panel:8080' < <(infra_git show origin/main:caddy/Caddyfile) ||
-    die "infra's main has no route to the panel: merge its pull request first"
-  for file in "${INFRA_FILES[@]}"; do
-    [[ -f $SRV/$file ]] || die "$SRV/$file is missing"
-    known "$file" || die "$SRV/$file is not a version of infra's main: merge what the server runs first"
-  done
+  prepare_edge
   echo ok
 }
 
@@ -117,7 +121,7 @@ edge() {
     fi
   done
   # Written in place, never moved: the container mounts the file itself.
-  for file in "${INFRA_FILES[@]}"; do infra_git show "origin/main:$file" >"$SRV/$file"; done
+  for file in "${INFRA_FILES[@]}"; do cat "$MERGED/$(basename "$file")" >"$SRV/$file"; done
   if ! caddy exec -T caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || ! caddy config -q; then
     put_back
     die "Caddy refused the new files; the previous ones are back, nothing else changed"
