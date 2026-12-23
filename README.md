@@ -25,7 +25,7 @@ sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
 
 | Dossier                         | Contenu                                                              |
 | ------------------------------- | -------------------------------------------------------------------- |
-| `bin/`                          | `apercus` (le moteur) et `update`                                    |
+| `bin/`                          | `apercus` (le moteur), `update` et `install`                         |
 | `lib/`                          | ce que le moteur appelle : lecture des PR, places, liste, contrôle   |
 | `projects/`                     | un `.conf`, un `.env` et un logo par projet                          |
 | `panel/`                        | le panneau : une page Node sans dépendance, sans secret, sans Docker |
@@ -84,12 +84,25 @@ Dans une PR, « ## Aperçu » donne son nom à la carte, et « ## À tester » s
 | Réessayer un échec | supprimer `/srv/apercus/capi/pr-12/.failed`          |
 | Tout arrêter       | `sudo systemctl disable --now apercus.timer` (`ops`) |
 
-L'installation et la bascule depuis `/srv/capi-previews` arrivent dans la prochaine PR.
+### Installer
+
+À faire une fois, sur le serveur, après la PR d'`infra` qui ajoute les adresses :
+
+```bash
+sudo install -d -o deploy -g deploy /srv/apercus
+sudo -u deploy -H git clone https://github.com/GregoireBDN/apercus /srv/apercus/app
+sudo /srv/apercus/app/bin/install <copie du dépôt infra>
+```
+
+`bin/install` remplace l'ancien système de Capi (`/srv/capi-previews`) : il vérifie tout d'abord, copie le jeton de fusion sans l'afficher, met à jour Caddy et le portail, retire les anciens aperçus, puis lance les nouveaux. Il s'arrête sans rien changer si un fichier du serveur a été modifié à la main.
+
+- **Coupure** : Caddy redémarre, toutes les apps répondent de nouveau après quelques secondes. Les aperçus reviennent en quelques minutes, avec des données de démo neuves.
+- **Revenir en arrière** : `sudo /srv/apercus/app/bin/install --undo`. L'ancien dossier reste dans `/srv/capi-previews.old` ; à supprimer quand tout va bien.
 
 ## Tester
 
 ```bash
-bash test/test-engine.sh
+bash test/test-engine.sh # lance aussi test-install.sh
 bash test/test-compose-policy.sh
 node --test panel/server.test.mjs
 ```
