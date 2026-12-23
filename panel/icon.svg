@@ -1,13 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<!-- A printer's proof: the registration mark signed off before the print run,
-     its cyan, magenta and yellow plates not yet aligned under the black. -->
-<defs><g id="mark" fill="none" stroke-width="22"><circle cx="256" cy="256" r="112"/><path d="M256 76V436M76 256H436"/></g></defs>
-<rect width="512" height="512" fill="#F3EEE3"/>
-<g style="isolation:isolate">
-<use href="#mark" stroke="#00AEEF" transform="translate(-16 -11)" style="mix-blend-mode:multiply"/>
-<use href="#mark" stroke="#EC008C" transform="translate(15 -6)" style="mix-blend-mode:multiply"/>
-<use href="#mark" stroke="#FFE600" transform="translate(3 17)" style="mix-blend-mode:multiply"/>
-</g>
-<use href="#mark" stroke="#161513"/>
-<path d="M40 84H84M84 40V84M472 84H428M428 40V84M40 428H84M84 472V428M472 428H428M428 472V428" fill="none" stroke="#161513" stroke-width="7"/>
+<!-- A television test card: the picture shown before the programme goes on air. -->
+<rect width="512" height="512" fill="#151514"/>
+<rect x="0.00" width="73.64" height="344" fill="#ECE9E0"/><rect x="0.00" y="344" width="73.64" height="44" fill="#2D4CB0"/>
+<rect x="73.14" width="73.64" height="344" fill="#E8C22E"/><rect x="73.14" y="344" width="73.64" height="44" fill="#151514"/>
+<rect x="146.29" width="73.64" height="344" fill="#35B3C2"/><rect x="146.29" y="344" width="73.64" height="44" fill="#B552A0"/>
+<rect x="219.43" width="73.64" height="344" fill="#48A65A"/><rect x="219.43" y="344" width="73.64" height="44" fill="#151514"/>
+<rect x="292.57" width="73.64" height="344" fill="#B552A0"/><rect x="292.57" y="344" width="73.64" height="44" fill="#35B3C2"/>
+<rect x="365.71" width="73.64" height="344" fill="#D6423A"/><rect x="365.71" y="344" width="73.64" height="44" fill="#151514"/>
+<rect x="438.86" width="73.64" height="344" fill="#2D4CB0"/><rect x="438.86" y="344" width="73.64" height="44" fill="#ECE9E0"/>
+<rect x="73" y="388" width="110" height="124" fill="#ECE9E0"/><rect x="183" y="388" width="110" height="124" fill="#3A2A78"/><rect x="366" y="388" width="36" height="124" fill="#2A2A28"/>
 </svg>
