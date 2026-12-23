@@ -1,0 +1,41 @@
+# The engine's and the panel's tests (fake docker, no server), shellcheck and
+# actionlint.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: shellcheck
+        run: shellcheck bin/* lib/*.sh test/*.sh projects/*.conf
+
+      - name: Compose policy
+        run: bash test/test-compose-policy.sh
+
+      - name: Engine
+        run: bash test/test-engine.sh
+
+      - name: Panel
+        run: node --test panel/server.test.mjs
+
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
