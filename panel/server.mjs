@@ -494,8 +494,8 @@ export const inTransition = (preview) =>
 // sync ends and `checkEvery`, the timer's pause between two (generic:
 // PREVIEW_SYNC_EVERY). The next one starts about checkEvery seconds later,
 // plus the timer's random delay; the page refreshes itself just after it.
-// The track is CSS only (no script in the page): its length comes from
-// /next.css, a stylesheet of the same origin.
+// The page says nothing of it while all goes well (its script follows the
+// stream); only a list left unchecked for a while is told.
 const RANDOM_DELAY = 5
 const LATE_MINUTES = 10
 
@@ -526,23 +526,9 @@ export function refreshAfter(next) {
   return next.state === 'running' ? 10 : 60
 }
 
-/** In the top bar: the time before the next check and its track, which fills
- * up until then, moves while a sync is on, and turns yellow when none came
- * for a while. */
-function sync(next) {
-  if (!next) return ''
-  const [label, text] =
-    next.state === 'soon'
-      ? [`Prochaine vérification dans ${next.seconds} s`, `${next.seconds} s`]
-      : next.state === 'running'
-        ? ['Vérification en cours', 'en cours']
-        : [
-            `Dernière vérification il y a ${next.minutes} min`,
-            `${next.minutes} min`,
-          ]
-  const kind = next.state === 'soon' ? '' : ` ${next.state}`
-  return `<span class="sync${kind}" role="img" aria-label="${label}" title="${label}"><span aria-hidden="true">${text}</span><span class="sync-track"><span></span></span></span>`
-}
+/** In the top bar, shown by the script when the stream is lost: the page
+ * may be out of date. */
+const LOST = `<span class="lost" role="status" hidden>${ico('hourglass')}Hors ligne</span>`
 
 /** Under the top bar only when late: how long since the last check, in a
  * sentence. */
@@ -555,17 +541,6 @@ const lateNotice = (next) =>
         `La liste n'a pas été vérifiée depuis ${next.minutes} min.`,
       )
     : ''
-
-/** /next.css?s=<seconds left>&of=<seconds between two checks>: the
- * track's length, numbers only. */
-export function nextStyle(params) {
-  const int = (value) =>
-    /^[1-9][0-9]{0,3}$/.test(value ?? '') ? Number(value) : null
-  const of = int(params.get('of'))
-  const s = int(params.get('s'))
-  if (!of || !s || of > 3605 || s > of) return ''
-  return `.sync-track{--from:${Math.round(((of - s) / of) * 1000) / 10}%;--for:${s}s}\n`
-}
 
 /**
  * A preview's address as a link that leaves the panel. On an iPhone or iPad
@@ -706,7 +681,7 @@ function card(
           })
         : ''
     }
-    ${busy ? '<p class="pending">Application en cours…</p>' : ''}
+    ${busy ? '<p class="pending"><span class="work" aria-hidden="true"><span></span></span>Application en cours…</p>' : ''}
   </article>`
 }
 
@@ -888,13 +863,12 @@ ${Number.isFinite(after) ? `<noscript><meta http-equiv="refresh" content="${afte
 ${HEAD_ICONS}
 <link rel="stylesheet" href="/panel.css">
 <script src="/panel.js" defer></script>
-${next?.state === 'soon' ? `<link rel="stylesheet" href="/next.css?s=${next.seconds}&amp;of=${next.of}">` : ''}
 </head>
 <body>
 <div class="shell">
   <header class="top">
     <a class="brand" href="/"><img class="mire" src="${ICON_URL}" alt="" width="28" height="28"><h1 class="wordmark">${escape(APP_NAME)}</h1></a>
-    ${sync(next)}
+    ${LOST}
   </header>
   ${tabs}
   <main class="list">
@@ -1146,14 +1120,6 @@ export async function handle(req, res) {
       return page
         ? send(res, 200, page)
         : send(res, 404, 'Not found', 'text/plain')
-    }
-    if (req.method === 'GET' && url.pathname === '/next.css') {
-      return send(
-        res,
-        200,
-        nextStyle(url.searchParams),
-        'text/css; charset=utf-8',
-      )
     }
     const font = /^\/fonts\/([A-Za-z0-9-]{1,40}\.woff2)$/.exec(url.pathname)
     if (req.method === 'GET' && font) {

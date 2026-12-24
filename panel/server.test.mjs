@@ -90,7 +90,6 @@ const {
   testSteps,
   nextCheck,
   refreshAfter,
-  nextStyle,
 } = await import('./server.mjs')
 let server
 let base
@@ -653,19 +652,7 @@ test('nextCheck: seconds left, a sync on, late, or nothing to say', () => {
   assert.equal(refreshAfter(null), null)
 })
 
-test('next.css: the countdown length, numbers only', async () => {
-  assert.equal(
-    nextStyle(new URLSearchParams('s=23&of=35')),
-    '.sync-track{--from:34.3%;--for:23s}\n',
-  )
-  for (const query of ['s=0&of=35', 's=40&of=35', 's=1;}&of=35', 'of=35', ''])
-    assert.equal(nextStyle(new URLSearchParams(query)), '')
-  const res = await fetch(`${base}/next.css?s=5&of=35`)
-  assert.equal(res.headers.get('content-type'), 'text/css; charset=utf-8')
-  assert.match(await res.text(), /--for:5s/)
-})
-
-test('the page shows the next check and refreshes just after it', async () => {
+test('the page says nothing of the next check, only that the list is late', async () => {
   // A preview with nothing on its way: only the next check refreshes the page.
   const quiet = [preview(90, { visual: true, labels: ['visuel'] })]
   const at = new Date(Date.now() - 10_000).toISOString().slice(0, 19) + 'Z'
@@ -681,20 +668,16 @@ test('the page shows the next check and refreshes just after it', async () => {
   )
   try {
     let html = await (await fetch(base + '/app/capi')).text()
-    const left = Number(
-      /class="sync" role="img" aria-label="Prochaine vérification dans (\d+) s"/.exec(
+    // Without its script the page reloads just after the next check.
+    const after = Number(
+      /<noscript><meta http-equiv="refresh" content="(\d+)"><\/noscript>/.exec(
         html,
       )?.[1],
     )
-    assert.ok(left >= 20 && left <= 26, String(left))
-    assert.match(html, /aria-label="Prochaine vérification dans \d+ s"/)
-    assert.match(html, /href="\/next\.css\?s=\d+&amp;of=35"/)
-    assert.match(
-      html,
-      new RegExp(
-        `<noscript><meta http-equiv="refresh" content="${left + 2}"></noscript>`,
-      ),
-    )
+    assert.ok(after >= 22 && after <= 28, String(after))
+    // No countdown: the stream keeps the page up to date.
+    assert.doesNotMatch(html, /class="sync|next\.css|Prochaine vérification/)
+    assert.match(html, /<span class="lost" role="status" hidden>/)
     assert.doesNotMatch(html, /style=|<script>/)
 
     await writeFile(
@@ -708,21 +691,19 @@ test('the page shows the next check and refreshes just after it', async () => {
       }),
     )
     html = await (await fetch(base + '/app/capi')).text()
-    assert.match(html, /class="sync late"/)
     assert.match(
       html,
       /class="notice late-note">.*La liste n&#39;a pas été vérifiée depuis \d+ min\./,
     )
-    assert.match(html, /aria-label="Dernière vérification il y a \d+ min"/)
     assert.doesNotMatch(html, /next\.css/)
     assert.match(html, /<meta http-equiv="refresh" content="60">/)
   } finally {
     await writeIndex()
   }
-  // An index without checkedAt (an older preview.sh): no line, as before.
+  // An index without checkedAt (an older preview.sh): no notice.
   assert.doesNotMatch(
     await (await fetch(base + '/app/capi')).text(),
-    /class="sync/,
+    /late-note/,
   )
 })
 

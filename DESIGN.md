@@ -52,11 +52,11 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 
 ## Espace et formes
 
-- Une seule colonne, `column` de large au plus. Deux cartes ne sont jamais côte à côte.
+- La liste prend toute la largeur de l'écran : autant de colonnes de cartes qu'il en porte (336 px au moins chacune), une seule sur un téléphone. Chaque carte garde sa propre hauteur. Un titre de groupe ou un avis prend la ligne entière. La page de test reste une colonne de `column` de large.
 - Marge de page et de carte : `space-4`. Entre deux cartes et entre les blocs d'une carte : `space-3`. Entre deux boutons : `space-2`.
 - Tout ce qui se touche fait au moins `tap` (44 px). Un bouton fait `control` (48 px).
 - La page tient sans défilement de côté jusqu'à 320 px.
-- À partir de 880 px, les apps passent dans une colonne de 248 px à gauche et la liste reste une colonne à droite.
+- À partir de 880 px, les apps passent dans une colonne de 248 px à gauche et la liste prend tout le reste.
 
 ## Icônes
 
@@ -93,14 +93,14 @@ Une carte qu'on ne peut pas ouvrir s'arrête à l'étape 2, avec sa jauge ou ses
 
 ## Mouvement
 
-- Deux mouvements seulement, tous deux pour dire « ça travaille » : la pastille d'attente qui clignote par crans, la piste de vérification qui avance.
+- Deux mouvements seulement, tous deux pour dire « ça travaille » : la pastille d'attente qui clignote par crans, la piste qui avance (sous un bouton qu'on vient de toucher, à côté d'un réglage en cours d'application). Une carte pas encore arrivée montre ses blocs, qui clignotent de la même façon. Pas de roue qui tourne, pas de reflet qui glisse.
 - Rien ne glisse, rien ne rebondit, rien n'apparaît en fondu. Un appui décale le bouton d'un pixel.
 - Avec « réduire les animations », tout est fixe.
 
 ## Ce que le panneau impose
 
 - Des liens et des formulaires : tout marche sans script. Un état ouvert (réglages, confirmation) est dans l'adresse (`?reglages=`, `?merge=`, `?reset=`).
-- Un seul script, `panel/panel.js`, servi par le panneau : il écoute le flux `/events` et remplace sur place ce qui a changé, sans recharger la page. Aucun script écrit dans la page, aucun venu d'ailleurs. Sans lui, la page se recharge seule à chaque vérification.
+- Un seul script, `panel/panel.js`, servi par le panneau : il écoute le flux `/events` et remplace sur place ce qui a changé, sans recharger la page ; un lien ou un bouton du panneau répond tout de suite (sa piste, les blocs des cartes) puis montre la réponse sur place. La page ne dit rien de la prochaine vérification : seulement « Hors ligne » quand le flux est perdu, et un avis quand la liste a du retard. Aucun script écrit dans la page, aucun venu d'ailleurs. Sans lui, la page se recharge seule à chaque vérification.
 - Aucun style en ligne (`style=""`) : la politique de sécurité du panneau le refuse. Toute variation est une classe (`.meter i.on`, `.s-wait`).
 - Polices et images servies par le panneau lui-même, rien d'un autre site.
 - Anneau de focus : 3 px en `link`, décalé de 2 px, sur tout ce qui se touche.

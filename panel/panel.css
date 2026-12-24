@@ -53,6 +53,7 @@
   --tap: 44px;
   --control: 48px;
   --column: 592px;
+  --wide: 1680px;
   --font-sans: Archivo, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
 }
@@ -127,7 +128,7 @@ ul {
 
 /* ---- La page ---------------------------------------------------------- */
 .shell {
-  max-width: var(--column);
+  max-width: var(--wide);
   margin: 0 auto;
   padding: max(var(--space-4), env(safe-area-inset-top))
     max(var(--space-4), env(safe-area-inset-right))
@@ -136,10 +137,20 @@ ul {
   display: grid;
   gap: var(--space-4);
 }
+.shell.page {
+  max-width: var(--column);
+}
+/* Toute la largeur : autant de colonnes de cartes que l'écran en porte. Un
+   titre de groupe, un avis ou l'écran vide prennent la ligne entière. */
 .list {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 336px), 1fr));
+  align-items: start;
   gap: var(--space-3);
   min-width: 0;
+}
+.list > :not(.card) {
+  grid-column: 1 / -1;
 }
 
 /* ---- L'en-tête : la mire, le nom, la prochaine vérification ----------- */
@@ -175,63 +186,85 @@ ul {
   border-radius: var(--radius-md);
   background: var(--fill);
 }
-.sync {
+.lost {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  color: var(--muted);
+  padding: 0 var(--space-2);
+  min-height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--signal-yellow);
+  color: var(--on-signal);
   font: 500 12.5px/16px var(--font-mono);
 }
-.sync-track {
-  width: 56px;
+[hidden] {
+  display: none !important;
+}
+
+/* ---- « Ça travaille » : une piste qui avance par crans ---------------- */
+.work {
+  flex: none;
+  width: 40px;
   height: 6px;
   background: var(--fill);
   overflow: hidden;
 }
-/* Its length until the next check comes from /next.css (--from, --for). */
-@property --done {
-  syntax: '<percentage>';
-  inherits: true;
-  initial-value: 0%;
-}
-.sync-track {
-  --from: 0%;
-  --for: 1s;
-}
-.sync-track span {
+.work span {
   display: block;
   height: 100%;
-  width: var(--done);
-  background: var(--ink);
-  animation: sync-fill var(--for) linear forwards;
-}
-@keyframes sync-fill {
-  from {
-    --done: var(--from);
-  }
-  to {
-    --done: 100%;
-  }
-}
-.sync.running .sync-track span {
   width: 30%;
-  animation: sync-slide 1.2s steps(8) infinite alternate;
+  background: currentColor;
+  animation: work 1.2s steps(8) infinite alternate;
 }
-.sync.late {
-  color: var(--ink);
-}
-.sync.late .sync-track span {
-  width: 100%;
-  background: var(--signal-yellow);
-  animation: none;
-}
-@keyframes sync-slide {
-  from {
-    translate: 0;
-  }
+@keyframes work {
   to {
     translate: 233%;
   }
+}
+/* Un bouton, un onglet ou un réglage qu'on vient de toucher : sa piste en
+   bas, tout de suite, jusqu'à la réponse. */
+.loading {
+  position: relative;
+  overflow: hidden;
+  pointer-events: none;
+}
+.loading::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 30%;
+  height: 3px;
+  background: currentColor;
+  animation: work 0.9s steps(8) infinite alternate;
+}
+/* Une carte pas encore arrivée : ses blocs, qui clignotent par crans. */
+.skel {
+  min-height: 168px;
+  align-content: start;
+}
+.skel i {
+  display: block;
+  height: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  animation: blink 1.4s steps(2, jump-none) infinite;
+}
+.skel .sk-tag {
+  width: 96px;
+  height: 22px;
+}
+.skel .sk-title {
+  width: 72%;
+  height: 20px;
+}
+.skel .sk-line {
+  width: 46%;
+}
+.skel .sk-btn {
+  height: var(--control);
+  border-radius: var(--radius-md);
+  margin-top: var(--space-2);
 }
 
 /* ---- Le choix de l'app ------------------------------------------------ */
@@ -621,6 +654,9 @@ form.confirm {
   margin: 0;
 }
 .pending {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   color: var(--muted);
   font: 500 12.5px/16px var(--font-mono);
 }
@@ -717,7 +753,6 @@ form.confirm {
 /* ---- Grand écran : les apps passent à gauche -------------------------- */
 @media (min-width: 880px) {
   .shell:not(.page) {
-    max-width: 920px;
     grid-template-columns: 248px minmax(0, 1fr);
     column-gap: var(--space-6);
     align-items: start;
@@ -759,14 +794,13 @@ form.confirm {
 
 @media (prefers-reduced-motion: reduce) {
   .s-wait .chip .ico,
-  .sync-track span,
-  .sync.running .sync-track span {
+  .skel i,
+  .work span,
+  .loading::after {
     animation: none;
   }
-  .sync-track span {
-    width: var(--from);
-  }
-  .sync.running .sync-track span {
+  .work span,
+  .loading::after {
     width: 100%;
     opacity: 0.5;
   }
