@@ -101,6 +101,7 @@ if docker compose version >/dev/null 2>&1; then
   printf 'PANEL_UID=1000\nPANEL_GID=1000\n' >"$work/srv/panel.env"
   if (cd "$root/panel" && APERCUS_ROOT=$work/srv "$check" \
     --allow-bind "$root/panel/server.mjs" --allow-bind "$root/panel/panel.css" \
+    --allow-bind "$root/panel/panel.js" --allow-bind "$root/panel/fonts" \
     --allow-bind "$work/srv/public" --allow-bind "$work/srv/requests" \
     -- --env-file "$work/srv/panel.env" -f compose.yml); then
     echo "ok   - the panel with its own files"

@@ -1,6 +1,6 @@
 # Aperçus
 
-Chaque pull request ouverte a sa propre copie de l'app sur le serveur, avec des données de démo, à `https://<projet>-pr-<numéro>.gbodin.cloud`. Un seul panneau, `https://apercus.gbodin.cloud`, s'ouvre sur le menu des apps ; chaque app liste ses aperçus : ouvrir, tester, fusionner, corriger. Tout est réservé au tailnet.
+Chaque pull request ouverte a sa propre copie de l'app sur le serveur, avec des données de démo, à `https://<projet>-pr-<numéro>.gbodin.cloud`. Un seul panneau, `https://apercus.gbodin.cloud`, s'ouvre sur « Tout » : les aperçus de toutes les apps, ceux à valider d'abord, avec un onglet par app : ouvrir, tester, fusionner, corriger. Son allure et ses mots : [`DESIGN.md`](DESIGN.md). Tout est réservé au tailnet.
 
 Ce moteur vient de Capi (`deploy/preview.sh` et `deploy/preview-panel/`). Il sert maintenant plusieurs projets.
 
@@ -23,18 +23,18 @@ sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
 
 ## Ranger
 
-| Dossier                         | Contenu                                                              |
-| ------------------------------- | -------------------------------------------------------------------- |
-| `bin/`                          | `apercus` (le moteur), `update` et `install`                         |
-| `lib/`                          | ce que le moteur appelle : lecture des PR, places, liste, contrôle   |
-| `projects/`                     | un `.conf`, un `.env` et un logo par projet                          |
-| `panel/`                        | le panneau : une page Node sans dépendance, sans secret, sans Docker |
-| `systemd/`                      | les minuteurs du serveur                                             |
-| `.github/workflows/preview.yml` | le workflow commun des projets                                       |
+| Dossier                         | Contenu                                                                                                                 |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `bin/`                          | `apercus` (le moteur), `update` et `install`                                                                            |
+| `lib/`                          | ce que le moteur appelle : lecture des PR, places, liste, contrôle                                                      |
+| `projects/`                     | un `.conf`, un `.env` et un logo par projet                                                                             |
+| `panel/`                        | le panneau : une page Node sans dépendance, sans secret, sans Docker, son script (`panel.js`) et ses polices (`fonts/`) |
+| `systemd/`                      | les minuteurs du serveur                                                                                                |
+| `.github/workflows/preview.yml` | le workflow commun des projets                                                                                          |
 
 ## Ajouter un projet
 
-1. **Ici**, `projects/<nom>.conf` et `projects/<nom>.env`, sur le modèle de `capi` ou de `temply` (sans données de démo). Le nom : lettres minuscules et chiffres, sans tiret. Le logo est facultatif : `projects/<nom>.svg` ou `.png`, carré ; sans lui, le menu montre la première lettre.
+1. **Ici**, `projects/<nom>.conf` et `projects/<nom>.env`, sur le modèle de `capi` ou de `temply` (sans données de démo). Le nom : lettres minuscules et chiffres, sans tiret. Le logo est facultatif : `projects/<nom>.svg` ou `.png`, carré ; sans lui, son onglet montre la première lettre.
 2. **Dans le projet**, un `docker-compose.preview.yml` par-dessus celui de production : aucun port, service `web` sur le réseau `previews` sous le nom `<nom>-pr-${PREVIEW_NUMBER}-web`, base de démo.
 3. **Dans le projet**, `.github/workflows/preview.yml` :
 

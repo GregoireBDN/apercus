@@ -1,0 +1,106 @@
+# Le design d'Aperçus : la régie
+
+Ce que le panneau (`panel/`) suit pour son allure et ses mots. Les valeurs sont dans `panel/panel.css` (les variables en tête de fichier), les composants et leurs fiches dans le [design system](https://claude.ai/artifact/Sh6pZTGpeMVKAWZKXoVmBb). À lire avant de toucher à une page du panneau.
+
+Aperçus est le panneau où chaque pull request de Capi et de Temply a sa copie de l'app : tu l'ouvres, tu la testes, tu fusionnes ou tu fais corriger. Il sert surtout au téléphone, d'une main.
+
+## L'idée : la régie
+
+L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que le programme passe à l'antenne. Tout le panneau en découle : c'est la régie où l'on regarde un programme avant de le diffuser.
+
+- **La couleur est un signal.** Les couleurs de la mire (`signal-*`) ne servent qu'à dire un état. Tout le reste est en noir et en blanc cassé (`ink`, `ground`, `surface`, `fill`).
+- **Des aplats.** Aucun dégradé, aucune ombre, aucune lueur, aucun flou. Une carte se détache par son fond `surface` sur `ground`, pas par un contour ni une ombre.
+- **Des coins presque vifs.** `radius-sm` pour ce qui signale, `radius-md` pour ce qu'on touche, `radius-lg` pour ce qui contient. Rien de rond, aucune pilule.
+- **Un repère se lit comme un compteur.** Numéro de pull request, commit, durée, nombre : en `text-meta` (IBM Plex Mono).
+
+## Parler
+
+- Français, tutoiement, mots de tous les jours. Une carte porte le titre et la phrase que la pull request donne dans sa section « Aperçu ».
+- Un bouton est un verbe : « Ouvrir », « Tester », « Fusionner », « Corriger », « Annuler », « Effacer ».
+- Un état est un mot, avec sa durée quand on la connaît : « À valider », « Prête », « Construction · ~4 min », « Démarrage · ~1 min », « Échec des images », « Suppression ».
+- Un avis est une phrase entière qui dit la conséquence : « Jeton GitHub expiré : la fusion est coupée. »
+- Quand une action manque, dire pourquoi à sa place : « Pas encore à valider : la fusion viendra quand la pull request sera prête. »
+- Aucun emoji, nulle part. Pas de point d'exclamation. Guillemets français avec espaces insécables.
+
+## Couleur
+
+- Page sur `ground`, cartes, étapes et avis sur `surface`, boutons secondaires et pistes sur `fill`.
+- Texte en `ink`, texte secondaire en `muted`. Seul lien coloré : `link`, pour le numéro de pull request et l'anneau de focus.
+- Le bouton principal est en `ink` avec `on-ink` : noir sur clair, blanc cassé sur sombre. Il n'y en a qu'un par carte.
+- Les signaux, toujours en fond de pastille avec une icône en `on-signal` et un mot à côté :
+
+| Token            | Sens                                                             |
+| ---------------- | ---------------------------------------------------------------- |
+| `signal-yellow`  | À toi : à valider, jeton qui expire, vérification en retard      |
+| `signal-green`   | Prêt. Aussi le fond de « Fusionner » et de l'interrupteur allumé |
+| `signal-cyan`    | En préparation : construction, démarrage, nouvelle version       |
+| `signal-red`     | Échec                                                            |
+| `signal-magenta` | L'apparence d'un aperçu (Dév, Staging)                           |
+| `signal-grey`    | Sans urgence : suppression                                       |
+
+- N'écris jamais de texte en couleur signal, et n'écris sur une couleur signal que « Fusionner ». Le jaune, le cyan et le vert sont trop clairs pour porter du texte sur `surface`.
+- Le rouge qui porte du texte est `danger` avec `on-danger`, pas `signal-red`.
+- Le vert et le rouge de la mire ont presque la même clarté : ne compte jamais sur eux seuls. La coche, la croix et le mot font la différence.
+- Le sombre suit le système. Les `signal-*` sont les mêmes dans les deux thèmes.
+
+## Typographie
+
+- Archivo pour tout le texte (`--font-sans`), IBM Plex Mono pour les repères (`--font-mono`). Les deux sont dans `panel/fonts/`, servies par le panneau lui-même.
+- Le nom « Aperçus » (`text-wordmark`) et les titres de groupe (`text-label`) sont en largeur 112 % (`font-stretch`), comme un bandeau d'antenne. Le reste est en largeur normale.
+- Titre de carte en `text-title`, résumé en `text-body` et `muted`, bouton en `text-button`.
+- Deux graisses par écran en dehors du nom : 400 pour lire, 600 ou 650 pour agir et nommer.
+
+## Espace et formes
+
+- Une seule colonne, `column` de large au plus. Deux cartes ne sont jamais côte à côte.
+- Marge de page et de carte : `space-4`. Entre deux cartes et entre les blocs d'une carte : `space-3`. Entre deux boutons : `space-2`.
+- Tout ce qui se touche fait au moins `tap` (44 px). Un bouton fait `control` (48 px).
+- La page tient sans défilement de côté jusqu'à 320 px.
+- À partir de 880 px, les apps passent dans une colonne de 248 px à gauche et la liste reste une colonne à droite.
+
+## Icônes
+
+Un seul jeu, dessiné pour le panneau et écrit dans la page (`<svg class="ico">`) : grille de 24, trait de 2, bouts carrés, angles vifs, `currentColor`. 18 px dans un bouton, 14 px dans une pastille.
+
+| Icône                                             | Sens                                                     |
+| ------------------------------------------------- | -------------------------------------------------------- |
+| flèche en biais                                   | sortir du panneau : « Ouvrir », « Voir la pull request » |
+| liste cochée                                      | « Tester »                                               |
+| branches                                          | « Fusionner »                                            |
+| crayon                                            | « Corriger »                                             |
+| curseurs                                          | « Réglages »                                             |
+| flèche droite                                     | à toi                                                    |
+| coche, sablier, lecture, boucle, croix, corbeille | les états                                                |
+| clé                                               | le jeton de fusion                                       |
+
+Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le retour et l'ouverture d'une étape, qui ont un `aria-label`.
+
+## Les écrans
+
+- **Accueil, « Tout ».** Tous les aperçus de toutes les apps, rangés par ce qu'ils te demandent : « À valider », « En préparation », « Prêtes », « En échec ». C'est la page qui s'ouvre.
+- **Une app.** La même liste, pour une seule app. On y va par le choix de l'app, toujours visible sous l'en-tête. Il n'y a plus de menu à part.
+- **Tester.** Les étapes d'un aperçu, et en bas « Ouvrir l'aperçu » et « Fusionner ».
+
+## Une carte, de haut en bas
+
+1. Où ça en est : l'état à gauche, le repère (`#1388 · a1b2c3d`) à droite.
+2. Ce que c'est : le titre, sa phrase.
+3. Regarder : « Ouvrir » et « Tester ».
+4. Décider : « Fusionner » et « Corriger ».
+5. Les réglages, repliés en une ligne.
+
+Une carte qu'on ne peut pas ouvrir s'arrête à l'étape 2, avec sa jauge ou ses actions de secours.
+
+## Mouvement
+
+- Deux mouvements seulement, tous deux pour dire « ça travaille » : la pastille d'attente qui clignote par crans, la piste de vérification qui avance.
+- Rien ne glisse, rien ne rebondit, rien n'apparaît en fondu. Un appui décale le bouton d'un pixel.
+- Avec « réduire les animations », tout est fixe.
+
+## Ce que le panneau impose
+
+- Des liens et des formulaires : tout marche sans script. Un état ouvert (réglages, confirmation) est dans l'adresse (`?reglages=`, `?merge=`, `?reset=`).
+- Un seul script, `panel/panel.js`, servi par le panneau : il écoute le flux `/events` et remplace sur place ce qui a changé, sans recharger la page. Aucun script écrit dans la page, aucun venu d'ailleurs. Sans lui, la page se recharge seule à chaque vérification.
+- Aucun style en ligne (`style=""`) : la politique de sécurité du panneau le refuse. Toute variation est une classe (`.meter i.on`, `.s-wait`).
+- Polices et images servies par le panneau lui-même, rien d'un autre site.
+- Anneau de focus : 3 px en `link`, décalé de 2 px, sur tout ce qui se touche.

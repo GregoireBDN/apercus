@@ -1,11 +1,18 @@
-// The panel of the pull request previews (README.md).
+// The panel of the pull request previews (README.md, DESIGN.md).
 //
-// https://apercus.gbodin.cloud (tailnet only) opens on the menu: one row per
-// project, its logo and what waits there. /app/<project> has its previews and
-// a way back to the menu: one card each, named in the owner's words (the
-// pull request body's « Aperçu » section), with « Ouvrir », « Tester », merge
-// or fix, and its settings: its look, the demo sign-in and fresh demo data.
-// Plain HTML forms, no script in the page.
+// https://apercus.gbodin.cloud (tailnet only) opens on « Tout »: every
+// project's previews, those waiting for the owner first. The apps are tabs
+// under the top bar, on every page; /app/<project> has one project's
+// previews. One card each, named in the owner's words (the pull request
+// body's « Aperçu » section): its state, « Ouvrir » and « Tester », merge or
+// fix, and its settings folded into one line (its look, the demo sign-in and
+// fresh demo data). Plain HTML forms: what is open (settings, a
+// confirmation) is in the address.
+//
+// Up to date at once: the page's only script (panel.js, served from here)
+// listens to /events, a stream that says when the index or a request file
+// changed, then asks for the page again and replaces only what differs.
+// Without the script the page reloads itself after each check (<noscript>).
 //
 // It holds no power of its own on purpose: it reads the index the engine
 // writes (/data/public/index.json) and writes what the owner asks to
@@ -15,24 +22,25 @@
 // database here.
 //
 // Merge: the card of a pull request waiting for the owner (`review` in the
-// index) has « ✓ Fusionner », which confirms the tested commit and writes
+// index) has « Fusionner », which confirms the tested commit and writes
 // `merge: { id, sha, client }` to the same request file (`client` is the
 // tailnet address of the device, from X-Forwarded-For, believed only when the
 // connection comes from the proxy, PANEL_TRUSTED_PROXY). The engine checks
 // with `tailscale whois` that it is the owner's and asks GitHub; its answer
-// comes back in the index. « ✎ Corriger » is a plain link to the pull
+// comes back in the index. « Corriger » is a plain link to the pull
 // request's Claude thread, or to the pull request. Still no token here.
 //
 // How to test: /tester/<project>/<n> shows the « À tester » steps of the pull
 // request body, one numbered step per line, the expected result apart.
 //
 // Home-screen icon: panel/icon.svg, inlined below as a 180 px PNG (ICON_PNG).
+// Fonts: panel/fonts/, served from /fonts/ (nothing comes from another site).
 //
 // Node's standard library only: nothing to install, run read-only by
 // panel/compose.yml.
 import { createHash, randomBytes } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
-import { readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { BlockList, isIPv6 } from 'node:net'
 import { join } from 'node:path'
@@ -41,6 +49,11 @@ const PUBLIC_DIR = process.env.PANEL_PUBLIC_DIR ?? '/data/public'
 const REQUESTS_DIR = process.env.PANEL_REQUESTS_DIR ?? '/data/requests'
 const CSS_FILE =
   process.env.PANEL_CSS_FILE ?? new URL('./panel.css', import.meta.url).pathname
+const SCRIPT_FILE =
+  process.env.PANEL_SCRIPT_FILE ??
+  new URL('./panel.js', import.meta.url).pathname
+const FONTS_DIR =
+  process.env.PANEL_FONTS_DIR ?? new URL('./fonts', import.meta.url).pathname
 const ORIGIN = process.env.PANEL_ORIGIN ?? 'https://apercus.gbodin.cloud'
 const PORT = Number(process.env.PANEL_PORT ?? 8080)
 const MAX_BODY = 1024
@@ -58,7 +71,7 @@ const APP_NAME = process.env.PANEL_APP_NAME ?? 'Aperçus'
 
 const SECURITY_HEADERS = {
   'Content-Security-Policy':
-    "default-src 'none'; style-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
@@ -79,7 +92,8 @@ const validProject = (value) => /^[a-z][a-z0-9]{0,19}$/.test(value)
 /** A preview's name on the page and in its request file: `capi-pr-12`. */
 const keyOf = (preview) => `${preview.project}-pr-${preview.number}`
 const pathOf = (preview) => `${preview.project}/${preview.number}`
-/** Its card on its project's page; `ask` opens a confirmation there. */
+/** Its card on its project's page; `ask` opens its settings (`reglages`) or
+ * a confirmation (`merge`, `reset`) there. */
 const cardLink = (preview, ask) =>
   `/app/${preview.project}${ask ? `?${ask}=${keyOf(preview)}` : ''}#${keyOf(preview)}`
 const findPreview = (index, project, n) =>
@@ -275,58 +289,96 @@ function pending(preview, request, looks = DEFAULT_LOOKS) {
   )
 }
 
-// Few words, an icon and a colour each (the owner reads them on the phone).
-const MERGE_STATES = {
-  sending: ['wait', '… Envoi'],
-  asked: ['ok', '✓ Demandée'],
-  merged: ['ok', '✓ Fusionnée'],
-  'new-commit': ['warn', '↻ Nouvelle version'],
-  refused: ['bad', '✕ Refusée'],
-  'no-token': ['bad', '🔑 Jeton'],
-  failed: ['bad', '⚠ GitHub'],
+// The panel's own icons (DESIGN.md): a 24 grid, 2 px strokes, square ends.
+// Written in the page, since the policy allows no image from elsewhere.
+const ICONS = {
+  open: '<path d="M7 17L17 7M9 7h8v8"/>',
+  test: '<path d="M10 6h10M10 12h10M10 18h10M3.5 6l1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/>',
+  merge:
+    '<circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="12" r="2"/><path d="M7 8v8M7 9c0 3 3 3 8 3"/>',
+  fix: '<path d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"/>',
+  settings:
+    '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
+  all: '<path d="M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z"/>',
+  right: '<path d="M9 6l6 6-6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
+  back: '<path d="M15 6l-6 6 6 6"/>',
+  hourglass:
+    '<path d="M7 3h10M7 21h10M8 3c0 5 8 6 8 9s-8 4-8 9M16 3c0 5-8 6-8 9s8 4 8 9"/>',
+  play: '<path d="M8 5v14l11-7z"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  refresh:
+    '<path d="M20 11a8 8 0 0 0-14.3-4.3L4 9M4 4v5h5M4 13a8 8 0 0 0 14.3 4.3L20 15M20 20v-5h-5"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  cross: '<path d="M6 6l12 12M18 6L6 18"/>',
+  you: '<path d="M5 12h13M13 6l6 6-6 6"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M15 8l3 3"/>',
 }
-const pill = ([tone, text]) =>
-  `<span class="pill ${tone}">${escape(text)}</span>`
+const ico = (name) =>
+  `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`
+/** A square of one of the test card's colours with its icon: never alone,
+ * its word comes beside it. */
+const chip = (tone, icon, word = '') =>
+  `<span class="state s-${tone}"><span class="chip">${ico(icon)}</span>${escape(word)}</span>`
+/** A sentence with its chip: what a card or the page has to say. */
+const note = (cls, tone, icon, text) =>
+  `<p class="${cls}">${chip(tone, icon)}<span>${escape(text)}</span></p>`
+
+// What became of a merge, in a few words: on the greyed button while it is on
+// its way or done, under the row when the owner can ask again.
+const MERGE_STATES = {
+  sending: ['wait', 'hourglass', 'Envoi'],
+  asked: ['ready', 'check', 'Fusion demandée'],
+  merged: ['ready', 'check', 'Fusionnée'],
+  'new-commit': ['wait', 'refresh', 'Nouvelle version'],
+  refused: ['bad', 'cross', 'Refusée par GitHub'],
+  'no-token': ['bad', 'key', 'Jeton GitHub absent'],
+  failed: ['bad', 'cross', 'GitHub ne répond pas'],
+}
 
 /**
- * The merge row of every running card: « ✓ Fusionner » and « ✎ Corriger »,
- * always there. Fusionner is a link only when the pull request waits for the
- * owner (`review`), its tested commit is known and the token works; otherwise
- * it is greyed out, its label the merge's state when there is one
- * (« … Envoi », « ✓ Demandée », « ↻ Nouvelle version »…). After a refusal the
- * button works again and the outcome shows under the row.
+ * The decision row of every running card: « Fusionner » and « Corriger ».
+ * Fusionner is there only when the pull request waits for the owner
+ * (`review`), its tested commit is known and the token works; otherwise the
+ * row says why in its place (« Pas encore à valider »), or shows the merge's
+ * state on a greyed button (« Envoi », « Fusion demandée », « Nouvelle
+ * version »). After a refusal the button works again and the outcome shows
+ * under the row.
  */
 function review(preview, request, { confirmMerge, mergeEnabled }) {
   if (preview.state !== 'up') return ''
-  const key = keyOf(preview)
-  const fix = `<a class="btn ghost" href="${escape(fixLink(preview))}">✎ Corriger</a>`
+  const fix = `<a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>`
   const canMerge = preview.review && preview.sha && mergeEnabled
   if (confirmMerge && canMerge) {
-    // The confirmation is the tested commit on the button itself.
-    return `<form method="post" action="/pr/${pathOf(preview)}" class="btns">
-      <a class="btn ghost" href="${cardLink(preview)}">Annuler</a><button name="merge" value="${escape(preview.sha)}" class="btn ok"><span>✓ <code>${escape(preview.sha.slice(0, 7))}</code></span></button>
+    // The confirmation names the tested commit; the button says the verb.
+    return `<form method="post" action="/pr/${pathOf(preview)}" class="confirm">
+      <p>Fusionner la version testée <code>${escape(preview.sha.slice(0, 7))}</code> ?</p>
+      <div class="row"><a class="btn" href="${cardLink(preview)}">Annuler</a><button name="merge" value="${escape(preview.sha)}" class="btn merge">${ico('merge')}Fusionner</button></div>
     </form>`
   }
-  const off = (text) =>
-    `<span class="btn ok off" aria-disabled="true">${escape(text)}</span>`
+  const off = (state) =>
+    `<span class="btn off" aria-disabled="true">${escape(MERGE_STATES[state][2])}</span>`
+  const why = (text) => `<span class="why">${escape(text)}</span>`
   const last =
     preview.merge && preview.merge.id === request.merge?.id
       ? preview.merge.outcome
       : undefined
   let slot
-  let note = ''
-  if (preview.review && mergePending(preview, request))
-    slot = off(MERGE_STATES.sending[1])
+  let outcome = ''
+  if (preview.review && mergePending(preview, request)) slot = off('sending')
   else if (preview.review && (last === 'asked' || last === 'merged'))
-    slot = off(MERGE_STATES[last][1])
+    slot = off(last)
   else if (preview.review && mergeEnabled && !preview.sha)
-    slot = off(MERGE_STATES['new-commit'][1])
+    slot = off('new-commit')
   else if (canMerge) {
-    slot = `<a class="btn ok" href="${cardLink(preview, 'merge')}">✓ Fusionner</a>`
-    const outcome = MERGE_STATES[last]
-    if (outcome) note = `<p class="merge-note">${pill(outcome)}</p>`
-  } else slot = off('✓ Fusionner')
-  return `<div class="btns">${slot}${fix}</div>${note}`
+    slot = `<a class="btn merge" href="${cardLink(preview, 'merge')}">${ico('merge')}Fusionner</a>`
+    const [tone, icon, text] = MERGE_STATES[last] ?? []
+    if (text) outcome = note('note merge-note', tone, icon, text)
+  } else
+    slot = why(
+      preview.review ? 'Fusion coupée : jeton GitHub' : 'Pas encore à valider',
+    )
+  return `<div class="row">${slot}${fix}</div>${outcome}`
 }
 
 function tokenNotice(token) {
@@ -337,9 +389,14 @@ function tokenNotice(token) {
     timeZone: 'UTC',
   }).format(new Date(`${token.expires}T00:00:00Z`))
   if (!token.enabled)
-    return `<p class="notice">${pill(['bad', '🔑 Jeton expiré'])}</p>`
+    return note(
+      'notice',
+      'bad',
+      'key',
+      'Jeton GitHub expiré : la fusion est coupée.',
+    )
   return token.expiresSoon
-    ? `<p class="notice">${pill(['warn', `🔑 Jeton · ${date}`])}</p>`
+    ? note('notice', 'review', 'key', `Le jeton GitHub expire le ${date}`)
     : ''
 }
 
@@ -347,7 +404,7 @@ function tokenNotice(token) {
 function steps(preview) {
   const count = testSteps(preview).length
   if (!count) return ''
-  return `<a class="btn test" href="/tester/${pathOf(preview)}" aria-label="Comment tester, ${count} étape${count > 1 ? 's' : ''}">🧪 Tester · ${count}</a>`
+  return `<a class="btn" href="/tester/${pathOf(preview)}" aria-label="Comment tester, ${count} étape${count > 1 ? 's' : ''}">${ico('test')}Tester <span class="n">${count}</span></a>`
 }
 
 // The looks a preview can take, from its project in the index (LOOKS): a short
@@ -374,50 +431,59 @@ export function looksOf(project) {
     : DEFAULT_LOOKS
 }
 
-// Each state's icon, always the same small size beside the title: its tone
-// (orange = on its way, green = ready, grey = going, red = failed), its
-// drawing and its name (title and label). Images take about 6 minutes.
+// Each state's tag at the top of its card: a chip in one of the test card's
+// colours (yellow = the owner's turn, green = ready, cyan = on its way, red =
+// failed, grey = going), its icon, and always its word. Images take about 6
+// minutes.
 const BUILD_MINUTES = 6
-const ICONS = {
-  hourglass:
-    '<path d="M7 3h10M7 21h10M8 3c0 5 8 6 8 9s-8 4-8 9M16 3c0 5-8 6-8 9s8 4 8 9"/>',
-  play: '<path d="M8 5v14l11-7z"/>',
-  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
-  refresh:
-    '<path d="M20 11a8 8 0 0 0-14.3-4.3L4 9M4 4v5h5M4 13a8 8 0 0 0 14.3 4.3L20 15M20 20v-5h-5"/>',
-  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
-  alert: '<path d="M12 5.5v8.5M12 18.5v.5"/>',
-}
 const STATES = {
-  building: ['wait', 'hourglass', 'Images en construction'],
-  'build-failed': ['bad', 'alert', 'Échec des images'],
+  building: ['wait', 'hourglass', 'Construction'],
+  'build-failed': ['bad', 'cross', 'Échec des images'],
   starting: ['wait', 'play', 'Démarrage · ~1 min'],
-  up: ['ok', 'check', 'Prêt'],
-  failed: ['bad', 'alert', 'Échec'],
+  up: ['ready', 'check', 'Prête'],
+  failed: ['bad', 'cross', 'Échec'],
   removing: ['gone', 'trash', 'Suppression'],
 }
 const TRANSITIONS = new Set(['building', 'starting', 'removing'])
+const FAILURES = new Set(['failed', 'build-failed'])
+/** Waiting for the owner's answer: running, its pull request ready for review. */
+const awaitsOwner = (preview) =>
+  preview.state === 'up' && preview.review === true
 
-/** The icon of a preview's state; its name says the minutes left while
- * images build. */
-export function stateBadge(preview, now = Date.now()) {
-  if (preview.state === 'up' && preview.updating)
-    return stateIcon(
-      'ok busy',
-      'refresh',
-      'Prêt · nouvelle version en construction',
-    )
-  const [tone, icon, text] = STATES[preview.state] ?? STATES.starting
-  if (preview.state !== 'building') return stateIcon(tone, icon, text)
+/** Minutes left while images build, at least one. */
+function buildLeft(preview, now = Date.now()) {
   const since = Date.parse(preview.since ?? '')
-  const left = Number.isNaN(since)
+  return Number.isNaN(since)
     ? BUILD_MINUTES
     : Math.max(1, BUILD_MINUTES - Math.floor((now - since) / 60000))
-  return stateIcon(tone, icon, `${text} · ~${left} min`)
 }
-const stateIcon = (tone, icon, text) =>
-  `<span class="badge ${tone}${TONES_BUSY.has(tone) ? ' busy' : ''}" role="img" aria-label="${escape(text)}" title="${escape(text)}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg></span>`
-const TONES_BUSY = new Set(['wait', 'gone'])
+
+/** The tag of a preview's state; it says the minutes left while images
+ * build. */
+export function stateTag(preview, now = Date.now()) {
+  if (preview.state === 'up') {
+    const word = awaitsOwner(preview) ? 'À valider' : 'Prête'
+    if (preview.updating)
+      return tag('wait', 'refresh', `${word} · nouvelle version en route`)
+    return awaitsOwner(preview)
+      ? tag('review', 'you', word)
+      : tag('ready', 'check', word)
+  }
+  const [tone, icon, text] = STATES[preview.state] ?? STATES.starting
+  return preview.state === 'building'
+    ? tag(tone, icon, `${text} · ~${buildLeft(preview, now)} min`)
+    : tag(tone, icon, text)
+}
+const tag = chip
+
+/** While images build: six cells, one lit per minute gone. */
+function meter(preview, now = Date.now()) {
+  const gone = BUILD_MINUTES - buildLeft(preview, now)
+  const cells = Array.from({ length: BUILD_MINUTES }, (_, i) =>
+    i < gone ? '<i class="on"></i>' : '<i></i>',
+  ).join('')
+  return `<div class="meter" role="img" aria-label="${gone} minute${gone > 1 ? 's' : ''} sur ${BUILD_MINUTES}">${cells}</div>`
+}
 
 /** Whether the page should refresh by itself: something is on its way. */
 export const inTransition = (preview) =>
@@ -428,7 +494,7 @@ export const inTransition = (preview) =>
 // sync ends and `checkEvery`, the timer's pause between two (generic:
 // PREVIEW_SYNC_EVERY). The next one starts about checkEvery seconds later,
 // plus the timer's random delay; the page refreshes itself just after it.
-// The line is CSS only (no script in the page): its length comes from
+// The track is CSS only (no script in the page): its length comes from
 // /next.css, a stylesheet of the same origin.
 const RANDOM_DELAY = 5
 const LATE_MINUTES = 10
@@ -460,35 +526,45 @@ export function refreshAfter(next) {
   return next.state === 'running' ? 10 : 60
 }
 
-/** The line under the title bar: it fills up until the next check, moves
- * while a sync is on, and turns orange when none came for a while. */
-function nextBar(next) {
+/** In the top bar: the time before the next check and its track, which fills
+ * up until then, moves while a sync is on, and turns yellow when none came
+ * for a while. */
+function sync(next) {
   if (!next) return ''
-  const text =
+  const [label, text] =
     next.state === 'soon'
-      ? `Prochaine vérification dans ${next.seconds} s`
+      ? [`Prochaine vérification dans ${next.seconds} s`, `${next.seconds} s`]
       : next.state === 'running'
-        ? 'Vérification en cours'
-        : `Dernière vérification il y a ${next.minutes} min`
+        ? ['Vérification en cours', 'en cours']
+        : [
+            `Dernière vérification il y a ${next.minutes} min`,
+            `${next.minutes} min`,
+          ]
   const kind = next.state === 'soon' ? '' : ` ${next.state}`
-  return `<div class="next-bar${kind}" role="img" aria-label="${text}" title="${text}"><span></span></div>`
+  return `<span class="sync${kind}" role="img" aria-label="${label}" title="${label}"><span aria-hidden="true">${text}</span><span class="sync-track"><span></span></span></span>`
 }
 
-/** Beside « Tous » only when late: how long since the last check. */
-const lateNote = (next) =>
+/** Under the top bar only when late: how long since the last check, in a
+ * sentence. */
+const lateNotice = (next) =>
   next?.state === 'late'
-    ? `<span class="late-note" aria-hidden="true">⏱ ${next.minutes} min</span>`
+    ? note(
+        'notice late-note',
+        'review',
+        'hourglass',
+        `La liste n'a pas été vérifiée depuis ${next.minutes} min.`,
+      )
     : ''
 
 /** /next.css?s=<seconds left>&of=<seconds between two checks>: the
- * line's length, numbers only. */
+ * track's length, numbers only. */
 export function nextStyle(params) {
   const int = (value) =>
     /^[1-9][0-9]{0,3}$/.test(value ?? '') ? Number(value) : null
   const of = int(params.get('of'))
   const s = int(params.get('s'))
   if (!of || !s || of > 3605 || s > of) return ''
-  return `.next-bar{--from:${Math.round(((of - s) / of) * 1000) / 10}%;--for:${s}s}\n`
+  return `.sync-track{--from:${Math.round(((of - s) / of) * 1000) / 10}%;--for:${s}s}\n`
 }
 
 /**
@@ -504,53 +580,97 @@ export function outLink(href, userAgent = '') {
     : href
 }
 
-/** The look's round pill: the chosen look; with several looks offered, a
- * button that switches to the next one. */
-function lookButton(action, looks, chosen) {
-  if (!chosen) return ''
-  const pill = `round look look-${escape(chosen.value)}`
-  if (looks.length < 2)
-    return `<span class="${pill}" title="Apparence">${escape(chosen.label)}</span>`
-  const next = looks[(looks.indexOf(chosen) + 1) % looks.length]
-  return `<form method="post" action="${action}"><button name="look" value="${escape(next.value)}" class="${pill}" aria-label="Apparence ${escape(chosen.label)}, passer à ${escape(next.label)}">${escape(chosen.label)}</button></form>`
-}
-
-/** A card's head: its title and sentence in the owner's words (the index's
- * `title` and `summary`, from the pull request body), its number under them,
- * its state on the right. */
-function cardHead(preview) {
-  const summary =
-    typeof preview.summary === 'string'
-      ? preview.summary.trim().slice(0, 200)
-      : ''
-  return `<header class="card-head">
-      <div class="name">
-        <h3 class="title">${escape(preview.title)}</h3>
-        ${summary ? `<p class="summary">${escape(summary)}</p>` : ''}
-        <a class="num" href="${escape(preview.pullUrl)}">#${preview.number}</a>
-      </div>
-      ${stateBadge(preview)}
+/** A card's top line: its state on the left, its mark on the right (the pull
+ * request's number and the commit it runs, a link to the pull request; on
+ * « Tout », its app's logo first). */
+function cardTop(preview, project) {
+  const sha = validSha(preview.sha) ? ` · ${preview.sha.slice(0, 7)}` : ''
+  return `<header class="card-top">
+      ${stateTag(preview)}
+      <a class="meta" href="${escape(preview.pullUrl)}">${project ? logo(project) : ''}#${preview.number}${sha}</a>
     </header>`
 }
 
+/** Its title and sentence in the owner's words (the index's `title` and
+ * `summary`, from the pull request body). */
+function cardText(preview, withSummary = true) {
+  const summary =
+    withSummary && typeof preview.summary === 'string'
+      ? preview.summary.trim().slice(0, 200)
+      : ''
+  return `<div class="card-text">
+      <h3 class="title">${escape(preview.title)}</h3>
+      ${summary ? `<p class="summary">${escape(summary)}</p>` : ''}
+    </div>`
+}
+
 /** A preview that cannot be opened (building, starting, failed, being
- * removed): its number, title and state only. */
-function waitingCard(preview) {
+ * removed): its state, number and title; minutes gone while it builds, a way
+ * out when it failed. */
+function waitingCard(preview, project) {
+  const failed = FAILURES.has(preview.state)
   return `
   <article class="card${preview.state === 'removing' ? ' gone' : ''}" id="${keyOf(preview)}">
-    ${cardHead(preview)}
+    ${cardTop(preview, project)}
+    ${cardText(preview, false)}
+    ${preview.state === 'building' ? meter(preview) : ''}
+    ${
+      failed
+        ? `<div class="row"><a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a><a class="btn" href="${escape(preview.pullUrl)}">GitHub ${ico('open')}</a></div>`
+        : ''
+    }
   </article>`
 }
 
-// A card that can be opened: what the owner does most first (open it, how to
-// test it), merge or fix, then one row of round settings: its look, the demo
-// sign-in (🔑, green when on) and fresh demo data (↺, confirmed below).
+/** The settings of a card, open: one named row each. Its look (a choice when
+ * its project offers several), the demo sign-in, fresh demo data (confirmed
+ * first). */
+function settings(preview, { action, looks, chosen, auto, confirmReset }) {
+  const look =
+    looks.length < 2
+      ? `<span class="set-value">${escape(chosen?.label ?? '')}</span>`
+      : `<form method="post" action="${action}" class="seg">${looks
+          .map(
+            (l) =>
+              `<button name="look" value="${escape(l.value)}" aria-pressed="${l === chosen}">${escape(l.label)}</button>`,
+          )
+          .join('')}</form>`
+  return `<section class="settings" aria-label="Réglages">
+      ${chosen ? `<div class="set-row"><span>Apparence</span>${look}</div>` : ''}
+      <form method="post" action="${action}" class="set-row">
+        <span>Connexion démo automatique</span>
+        <button name="autoSignIn" value="${auto ? 'off' : 'on'}" class="switch" aria-pressed="${auto}" aria-label="Connexion automatique au compte démo"><span></span></button>
+      </form>
+      ${
+        confirmReset
+          ? `<form method="post" action="${action}" class="confirm">
+        <p>Effacer les données démo de cet aperçu et les recharger ?</p>
+        <div class="row"><a class="btn" href="${cardLink(preview, 'reglages')}">Annuler</a><button name="reset" value="confirm" class="btn danger">${ico('refresh')}Effacer</button></div>
+      </form>`
+          : `<div class="set-row"><span>Données démo</span><a class="btn small" href="${cardLink(preview, 'reset')}">${ico('refresh')}Remettre à neuf</a></div>`
+      }
+    </section>`
+}
+
+// A card that can be opened, top to bottom in the order the owner acts: where
+// it is, what it is, look at it (open, how to test), decide (merge or fix),
+// then its settings, folded into one line that says their values. The line
+// opens them through the address (?reglages=), like a confirmation: the page
+// reloads itself at every check.
 function card(
   preview,
   request,
-  { confirmReset, confirmMerge, mergeEnabled, looks, userAgent },
+  {
+    project,
+    openSettings,
+    confirmReset,
+    confirmMerge,
+    mergeEnabled,
+    looks,
+    userAgent,
+  },
 ) {
-  if (preview.state !== 'up') return waitingCard(preview)
+  if (preview.state !== 'up') return waitingCard(preview, project)
   const key = keyOf(preview)
   // A look asked before that is no longer offered: the running one.
   const look = looks.some((l) => l.value === request.look)
@@ -558,33 +678,35 @@ function card(
     : preview.look
   const auto = request.autoSignIn ?? preview.autoSignIn
   const busy = pending(preview, request, looks)
-  const action = `/pr/${pathOf(preview)}`
   const chosen = looks.find((l) => l.value === look)
+  const open = openSettings || confirmReset
+  const count = testSteps(preview).length
+  const values = [
+    chosen && `<b>${escape(chosen.label)}</b>`,
+    auto && 'connexion démo',
+  ].filter(Boolean)
   return `
   <article class="card" id="${key}">
-    ${cardHead(preview)}
-    <div class="go">
-      <a class="btn" href="${escape(outLink(preview.url, userAgent))}">Ouvrir ↗</a>
+    ${cardTop(preview, project)}
+    ${cardText(preview)}
+    <div class="row ${count ? 'lead' : 'one'}">
+      <a class="btn primary" href="${escape(outLink(preview.url, userAgent))}">Ouvrir ${ico('open')}</a>
       ${steps(preview)}
     </div>
     ${review(preview, request, { confirmMerge, mergeEnabled })}
-    <div class="bar">
-      <span class="bar-label">Réglages</span>
-      ${lookButton(action, looks, chosen)}
-      <form method="post" action="${action}">
-        <button name="autoSignIn" value="${auto ? 'off' : 'on'}" class="round${auto ? ' on' : ''}" aria-pressed="${auto}" aria-label="Connexion automatique au compte démo" title="Connexion auto">🔑</button>
-      </form>
-      <a class="round" href="${cardLink(preview, 'reset')}" aria-label="Données démo neuves" title="Données neuves">↺</a>
-    </div>
+    <a class="settings-line" href="${cardLink(preview, open ? '' : 'reglages')}" aria-expanded="${open}">${ico('settings')}<span>${['Réglages', ...values].join(' · ')}</span>${ico(open ? 'down' : 'right')}</a>
     ${
-      confirmReset
-        ? `<form method="post" action="${action}" class="confirm">
-      <span>Effacer et recharger les données démo ?</span>
-      <div class="btns"><a class="btn ghost" href="${cardLink(preview)}">Annuler</a><button name="reset" value="confirm" class="btn danger">↺ Effacer</button></div>
-    </form>`
+      open
+        ? settings(preview, {
+            action: `/pr/${pathOf(preview)}`,
+            looks,
+            chosen,
+            auto,
+            confirmReset,
+          })
         : ''
     }
-    ${busy ? '<p class="toast">Application en cours…</p>' : ''}
+    ${busy ? '<p class="pending">Application en cours…</p>' : ''}
   </article>`
 }
 
@@ -601,9 +723,9 @@ export async function renderTestPage(project, n, userAgent = '') {
       <span class="step-num">${i + 1}</span>
       <div class="step-body">
         <p class="step-do">${escape(step.action)}</p>
-        ${step.expect ? `<p class="step-see">✓ ${escape(step.expect)}</p>` : ''}
+        ${step.expect ? `<p class="step-see">${ico('check')}<span>${escape(step.expect)}</span></p>` : ''}
       </div>
-      ${step.path ? `<a class="step-go" href="${escape(outLink(base + step.path, userAgent))}" aria-label="Ouvrir ${escape(step.path)} sur l'aperçu">↗</a>` : ''}
+      ${step.path ? `<a class="step-go" href="${escape(outLink(base + step.path, userAgent))}" aria-label="Ouvrir ${escape(step.path)} sur l'aperçu">${ico('open')}</a>` : ''}
     </li>`,
   )
   const canMerge =
@@ -611,6 +733,7 @@ export async function renderTestPage(project, n, userAgent = '') {
     preview.state === 'up' &&
     preview.sha &&
     index.mergeToken?.enabled === true
+  const owner = projectsOf(index).find((p) => p.name === preview.project)
   return `<!doctype html>
 <html lang="fr">
 <head>
@@ -622,22 +745,28 @@ ${HEAD_ICONS}
 <link rel="stylesheet" href="/panel.css">
 </head>
 <body>
-<main>
-  <nav class="top">
-    <a class="back" href="${cardLink(preview)}" aria-label="Retour">‹</a>
-    <h1>🧪 Tester <a class="num" href="${escape(preview.pullUrl)}">${escape(preview.label)}</a></h1>
-  </nav>
-  <p class="test-title">${escape(preview.title)}</p>
-  ${
-    items.length
-      ? `<ol class="steps">${items.join('')}</ol>`
-      : '<p class="empty">Pas d\'étapes dans la pull request.</p>'
-  }
-  <div class="btns">
-    <a class="btn" href="${escape(outLink(preview.url, userAgent))}">Ouvrir l'aperçu</a>
-    ${canMerge ? `<a class="btn ok" href="${cardLink(preview, 'merge')}">✓ Fusionner</a>` : ''}
-  </div>
-</main>
+<div class="shell page">
+  <header class="top">
+    <a class="back" href="${cardLink(preview)}" aria-label="Retour">${ico('back')}</a>
+    <h1 class="wordmark">Tester</h1>
+    <a class="meta" href="${escape(preview.pullUrl)}">${owner ? logo(owner) : ''}#${preview.number}</a>
+  </header>
+  <main class="list">
+    <p class="summary">${escape(preview.title)}</p>
+    ${
+      items.length
+        ? `<ol class="steps">${items.join('')}</ol>`
+        : empty(
+            "Pas d'étapes",
+            "La pull request n'a pas de section « À tester ».",
+          )
+    }
+    <div class="dock"><div class="row ${canMerge ? 'lead' : 'one'}">
+      <a class="btn primary" href="${escape(outLink(preview.url, userAgent))}">Ouvrir l'aperçu ${ico('open')}</a>
+      ${canMerge ? `<a class="btn merge" href="${cardLink(preview, 'merge')}">${ico('merge')}Fusionner</a>` : ''}
+    </div></div>
+  </main>
+</div>
 </body>
 </html>`
 }
@@ -669,16 +798,18 @@ const logoExtension = (project) =>
 /** Its logo, or its first letter when it has none. */
 const logo = (project) =>
   project.logo
-    ? `<img class="logo" src="/logos/${escape(project.logo)}" alt="" width="52" height="52">`
+    ? `<img class="logo" src="/logos/${escape(project.logo)}" alt="" width="32" height="32">`
     : `<span class="logo letter" aria-hidden="true">${escape(project.label.slice(0, 1).toUpperCase())}</span>`
 
 /** What waits in a project, in a few words. */
 function projectStatus(previews) {
   const count = (test) => previews.filter(test).length
-  const ready = count((p) => p.state === 'up')
+  const review = count(awaitsOwner)
+  const ready = count((p) => p.state === 'up') - review
   const coming = count((p) => ['building', 'starting'].includes(p.state))
-  const failed = count((p) => ['failed', 'build-failed'].includes(p.state))
+  const failed = count((p) => FAILURES.has(p.state))
   const words = [
+    review && `${review} à valider`,
     ready && `${ready} prêt${ready > 1 ? 's' : ''}`,
     coming && `${coming} en préparation`,
     failed && `${failed} en échec`,
@@ -686,8 +817,64 @@ function projectStatus(previews) {
   return words.length ? words.join(' · ') : 'Aucun aperçu'
 }
 
-/** One page of the panel: it refreshes itself after the next check. */
-function layout({ title, top, index, refresh, body }) {
+/** One tab of the apps: its picture, its name, what waits there (in words on
+ * a wide screen), and its count: the previews waiting for the owner, in
+ * yellow, or else all of them. */
+function appTab({ href, picture, label, previews, current }) {
+  const review = previews.filter(awaitsOwner).length
+  const total = previews.length
+  const count = review
+    ? `<span class="count attn" aria-label="${review} à valider">${review}</span>`
+    : `<span class="count" aria-label="${total ? `${total} aperçu${total > 1 ? 's' : ''}` : 'aucun aperçu'}">${total}</span>`
+  return `<a class="app-tab" href="${href}"${current ? ' aria-current="page"' : ''}>
+      ${picture}
+      <span class="app-text"><span class="app-name">${escape(label)}</span><span class="app-status">${projectStatus(previews)}</span></span>
+      ${count}
+    </a>`
+}
+
+/** The choice of the app, on every page: « Tout » first, then one tab per
+ * project. `current` is a project's name, or '' for « Tout ». */
+function appTabs(projects, previews, current) {
+  const tabs = [
+    appTab({
+      href: '/',
+      picture: `<span class="logo letter" aria-hidden="true">${ico('all')}</span>`,
+      label: 'Tout',
+      previews,
+      current: current === '',
+    }),
+    ...projects.map((project) =>
+      appTab({
+        href: `/app/${project.name}`,
+        picture: logo(project),
+        label: project.label,
+        previews: project.previews,
+        current: current === project.name,
+      }),
+    ),
+  ]
+  return `<nav class="apps" aria-label="Apps">${tabs.join('')}</nav>`
+}
+
+/** Nothing to show: the test card without its colours, and how to fill it. */
+const empty = (title, text) =>
+  `<div class="empty"><div class="no-signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <p><b>${escape(title)}</b>${escape(text)}</p></div>`
+
+// The list, sorted by what it asks of the owner; the index's order (`visuel`
+// first) is kept inside each group.
+const GROUPS = [
+  ['À valider', awaitsOwner],
+  ['En préparation', (p) => ['building', 'starting'].includes(p.state)],
+  ['Prêtes', (p) => p.state === 'up' && !awaitsOwner(p)],
+  ['En échec', (p) => FAILURES.has(p.state)],
+  ['En cours de suppression', (p) => p.state === 'removing'],
+]
+
+/** One page of the panel: the top bar, the apps, then the list. Its script
+ * keeps it up to date; without it, it reloads itself after the next check. */
+function layout({ title, index, refresh, tabs, body }) {
   const next = nextCheck(index)
   const after = Math.min(refresh, refreshAfter(next) ?? Infinity)
   return `<!doctype html>
@@ -696,80 +883,100 @@ function layout({ title, top, index, refresh, body }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-${Number.isFinite(after) ? `<meta http-equiv="refresh" content="${after}">` : ''}
+${Number.isFinite(after) ? `<noscript><meta http-equiv="refresh" content="${after}"></noscript>` : ''}
 <title>${escape(title)}</title>
 ${HEAD_ICONS}
 <link rel="stylesheet" href="/panel.css">
+<script src="/panel.js" defer></script>
 ${next?.state === 'soon' ? `<link rel="stylesheet" href="/next.css?s=${next.seconds}&amp;of=${next.of}">` : ''}
 </head>
 <body>
-<main>
-  <nav class="top">
-    ${top}
-    ${lateNote(next)}
-  </nav>
-  ${nextBar(next)}
-  ${tokenNotice(index.mergeToken)}
-  ${body}
-</main>
+<div class="shell">
+  <header class="top">
+    <a class="brand" href="/"><img class="mire" src="${ICON_URL}" alt="" width="28" height="28"><h1 class="wordmark">${escape(APP_NAME)}</h1></a>
+    ${sync(next)}
+  </header>
+  ${tabs}
+  <main class="list">
+    ${lateNotice(next)}
+    ${tokenNotice(index.mergeToken)}
+    ${body}
+  </main>
+</div>
 </body>
 </html>`
 }
 
-/** The menu: one row per project. */
-export async function renderMenu() {
+/**
+ * The list of the previews: every project's on « / » (`name` empty, each
+ * card then shows its app's logo), or one project's on /app/<project>. Null
+ * for an unknown project.
+ */
+export async function renderList(name, url, userAgent = '') {
   const index = await readIndex()
-  const rows = projectsOf(index).map((project) => {
-    const review = project.previews.filter((p) => p.review && p.sha).length
-    return `<li><a class="app" href="/app/${project.name}">
-      ${logo(project)}
-      <span class="app-text">
-        <span class="app-name">${escape(project.label)}</span>
-        <span class="app-status">${projectStatus(project.previews)}</span>
-      </span>
-      ${review ? `<span class="pill warn">${review} à valider</span>` : ''}
-      <span class="chevron" aria-hidden="true">›</span>
-    </a></li>`
-  })
-  return layout({
-    title: APP_NAME,
-    top: `<h1>${escape(APP_NAME)}</h1>`,
-    index,
-    refresh: index.previews.some(inTransition) ? 15 : Infinity,
-    body: rows.length
-      ? `<ul class="apps">${rows.join('')}</ul>`
-      : '<p class="empty">Aucune app.</p>',
-  })
-}
-
-/** /app/<project>: its previews, those labelled `visuel` first (the index's
- * order), or null for an unknown project. */
-export async function renderProject(name, url, userAgent = '') {
-  const index = await readIndex()
-  const project = projectsOf(index).find((p) => p.name === name)
-  if (!project) return null
-  const { previews, looks } = project
-  const requests = await Promise.all(previews.map(readRequest))
-  const busy = previews.some((p, i) => pending(p, requests[i], looks))
-  const cards = previews.map((p, i) =>
-    card(p, requests[i], {
-      confirmReset: url.searchParams.get('reset') === keyOf(p),
-      confirmMerge: url.searchParams.get('merge') === keyOf(p),
-      mergeEnabled: index.mergeToken?.enabled === true,
-      looks,
-      userAgent,
-    }),
+  const projects = projectsOf(index)
+  const project = projects.find((p) => p.name === name)
+  if (name && !project) return null
+  const shown = project ? [project] : projects
+  // In the index's order, each with its project and what was asked of it.
+  const rows = await Promise.all(
+    index.previews
+      .map((preview) => ({
+        preview,
+        owner: shown.find((p) => p.name === preview.project),
+      }))
+      .filter((row) => row.owner)
+      .map(async (row) => ({
+        ...row,
+        request: await readRequest(row.preview),
+      })),
   )
+  const busy = rows.some((r) => pending(r.preview, r.request, r.owner.looks))
+  const asked = (what, preview) => url.searchParams.get(what) === keyOf(preview)
+  const groups = GROUPS.map(([label, test]) => {
+    const cards = rows
+      .filter((r) => test(r.preview))
+      .map((r) =>
+        card(r.preview, r.request, {
+          project: project ? null : r.owner,
+          openSettings: asked('reglages', r.preview),
+          confirmReset: asked('reset', r.preview),
+          confirmMerge: asked('merge', r.preview),
+          mergeEnabled: index.mergeToken?.enabled === true,
+          looks: r.owner.looks,
+          userAgent,
+        }),
+      )
+    return cards.length
+      ? `<h2 class="label">${label}</h2>${cards.join('')}`
+      : ''
+  }).join('')
   return layout({
-    title: `${project.label} · ${APP_NAME}`,
-    top: `<a class="back" href="/" aria-label="Toutes les apps">‹</a>
-    ${logo(project)}
-    <h1>${escape(project.label)}</h1>`,
+    title: project ? `${project.label} · ${APP_NAME}` : APP_NAME,
     index,
-    refresh: busy ? 5 : previews.some(inTransition) ? 15 : Infinity,
-    body: cards.length
-      ? cards.join('')
-      : '<p class="empty">Aucun aperçu pour le moment.</p>',
+    refresh: busy
+      ? 5
+      : rows.some((r) => inTransition(r.preview))
+        ? 15
+        : Infinity,
+    tabs: appTabs(
+      projects,
+      index.previews.filter((p) => projects.some((o) => o.name === p.project)),
+      project ? project.name : '',
+    ),
+    body:
+      groups ||
+      (project
+        ? empty(
+            `Aucun aperçu pour ${project.label}`,
+            'Une pull request ouverte en crée un ici.',
+          )
+        : projects.length
+          ? empty(
+              'Aucun aperçu',
+              'Une pull request ouverte sur une de tes apps en crée un ici.',
+            )
+          : empty('Aucune app', 'Un projet se déclare dans projects/.')),
   })
 }
 
@@ -790,8 +997,8 @@ const HEAD_ICONS = `<link rel="icon" type="image/png" href="${ICON_URL}">
 <meta name="apple-mobile-web-app-title" content="${escape(APP_NAME)}">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#eef1f6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f141c" media="(prefers-color-scheme: dark)">`
+<meta name="theme-color" content="#ece9e0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151514" media="(prefers-color-scheme: dark)">`
 
 const MANIFEST = JSON.stringify({
   name: APP_NAME,
@@ -799,10 +1006,70 @@ const MANIFEST = JSON.stringify({
   start_url: '/',
   scope: '/',
   display: 'standalone',
-  background_color: '#eef1f6',
-  theme_color: '#eef1f6',
+  background_color: '#ece9e0',
+  theme_color: '#ece9e0',
   icons: [{ src: ICON_URL, sizes: '180x180', type: 'image/png' }],
 })
+
+// /events: a stream (server-sent events) that says « change » when the index
+// or a request file changed, so every open page updates at once. The files
+// are looked at once a second, and only while a page listens. Nothing of
+// their content goes through it.
+const MAX_LISTENERS = 32
+const listeners = new Set()
+let watch = null
+let seen = null
+let beats = 0
+
+/** What changes when the engine writes the index or the panel a request. */
+async function stamp() {
+  const times = await Promise.all(
+    [join(PUBLIC_DIR, 'index.json'), REQUESTS_DIR].map((path) =>
+      stat(path).then(
+        (s) => s.mtimeMs,
+        () => 0,
+      ),
+    ),
+  )
+  return times.join(':')
+}
+
+async function beat() {
+  const now = await stamp()
+  // A comment every 20 s keeps the proxy from closing a quiet stream.
+  const line =
+    seen !== null && now !== seen
+      ? 'event: change\ndata: 1\n\n'
+      : ++beats % 20 === 0
+        ? ': still here\n\n'
+        : ''
+  seen = now
+  if (line) for (const res of listeners) res.write(line)
+}
+
+function listen(req, res) {
+  if (listeners.size >= MAX_LISTENERS)
+    return send(res, 503, 'Service Unavailable', 'text/plain')
+  res.writeHead(200, {
+    ...SECURITY_HEADERS,
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'X-Accel-Buffering': 'no',
+  })
+  res.write('retry: 3000\n\n')
+  listeners.add(res)
+  req.on('close', () => {
+    listeners.delete(res)
+    if (!listeners.size) {
+      clearInterval(watch)
+      watch = null
+    }
+  })
+  if (!watch) {
+    seen = null
+    watch = setInterval(() => beat().catch(() => {}), 1000)
+    watch.unref()
+  }
+}
 
 async function readForm(req) {
   const chunks = []
@@ -830,11 +1097,15 @@ export async function handle(req, res) {
   const url = new URL(req.url ?? '/', 'http://panel.invalid')
   try {
     if (req.method === 'GET' && url.pathname === '/') {
-      return send(res, 200, await renderMenu())
+      return send(
+        res,
+        200,
+        await renderList('', url, req.headers['user-agent']),
+      )
     }
     const app = /^\/app\/([^/]+)$/.exec(url.pathname)
     if (req.method === 'GET' && app) {
-      const page = await renderProject(app[1], url, req.headers['user-agent'])
+      const page = await renderList(app[1], url, req.headers['user-agent'])
       return page
         ? send(res, 200, page)
         : send(res, 404, 'Not found', 'text/plain')
@@ -882,6 +1153,26 @@ export async function handle(req, res) {
         200,
         nextStyle(url.searchParams),
         'text/css; charset=utf-8',
+      )
+    }
+    const font = /^\/fonts\/([A-Za-z0-9-]{1,40}\.woff2)$/.exec(url.pathname)
+    if (req.method === 'GET' && font) {
+      const file = await readFile(join(FONTS_DIR, font[1])).catch(() => null)
+      return file
+        ? send(res, 200, file, 'font/woff2', {
+            'Cache-Control': 'public, max-age=86400',
+          })
+        : send(res, 404, 'Not found', 'text/plain')
+    }
+    if (req.method === 'GET' && url.pathname === '/events') {
+      return listen(req, res)
+    }
+    if (req.method === 'GET' && url.pathname === '/panel.js') {
+      return send(
+        res,
+        200,
+        await readFile(SCRIPT_FILE),
+        'text/javascript; charset=utf-8',
       )
     }
     if (req.method === 'GET' && url.pathname === '/panel.css') {
@@ -936,8 +1227,10 @@ export async function handle(req, res) {
       })
       if (!next) return send(res, 400, 'Bad Request', 'text/plain')
       await writeRequest(preview, next)
+      // A setting changed: back to the card with its settings still open.
+      const setting = form.has('look') || form.has('autoSignIn')
       return send(res, 303, '', 'text/plain', {
-        Location: cardLink(preview),
+        Location: cardLink(preview, setting ? 'reglages' : ''),
       })
     }
     return send(res, 404, 'Not found', 'text/plain')
