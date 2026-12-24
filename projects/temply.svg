@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <style>:root { --background: #2f63e1; --front: #f8f8f8; --middle: #91b1f1; --back: #032aa7 }</style>
+  <!-- scripts/icons.mjs draws every icon from these two parts: keep both ids. -->
+  <rect id="background" width="512" height="512" rx="115" fill="var(--background)"/>
+  <g id="mark">
+    <path fill="var(--front)" d="M85 77H355V169H269V363H171V169H85Z"/>
+    <path fill="var(--middle)" d="M366 113H391V205H305V399H207V374H280V180H366Z"/>
+    <path fill="var(--back)" d="M402 149H427V241H341V435H243V410H316V216H402Z"/>
+  </g>
+</svg>

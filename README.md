@@ -34,7 +34,7 @@ sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
 
 ## Ajouter un projet
 
-1. **Ici**, `projects/<nom>.conf` et `projects/<nom>.env`, sur le modèle de `capi`. Le nom : lettres minuscules et chiffres, sans tiret. Le logo est facultatif : `projects/<nom>.svg` ou `.png`, carré ; sans lui, le menu montre la première lettre.
+1. **Ici**, `projects/<nom>.conf` et `projects/<nom>.env`, sur le modèle de `capi` ou de `temply` (sans données de démo). Le nom : lettres minuscules et chiffres, sans tiret. Le logo est facultatif : `projects/<nom>.svg` ou `.png`, carré ; sans lui, le menu montre la première lettre.
 2. **Dans le projet**, un `docker-compose.preview.yml` par-dessus celui de production : aucun port, service `web` sur le réseau `previews` sous le nom `<nom>-pr-${PREVIEW_NUMBER}-web`, base de démo.
 3. **Dans le projet**, `.github/workflows/preview.yml` :
 
