@@ -21,11 +21,17 @@
 # its logo, projects/<name>.svg or .png.
 # A preview is the compose project <name>-pr-<n> in $ROOT/<name>/pr-<n>, at
 # https://<name>-pr-<n>.$DOMAIN. Only pull requests from the project's own
-# repository (never a fork) updated in the last MAX_AGE_DAYS days get one.
+# repository (never a fork) get one; every open one is listed on the panel.
 #
-# Slots: at most MAX_PREVIEWS previews for the whole server. Each project with
-# a pull request to show gets one first; the rest goes to the pull requests
+# Previews on demand: a pull request that waits for the owner (REVIEW_LABELS)
+# and was updated in the last MAX_AGE_DAYS days starts by itself, the others
+# when he starts them on the panel; he stops any of them there.
+#
+# Slots: at most MAX_PREVIEWS previews start by themselves for the whole
+# server. Each project gets one first; the rest goes to the pull requests
 # labelled `visuel`, then to the most recently updated, whatever the project.
+# What the owner started goes past that, up to MAX_RUNNING in all, the latest
+# ask first; one that runs is not stopped for it under that ceiling.
 #
 # A pull request whose images are not pushed yet keeps its running preview, or
 # gets none. Closed, merged, stale or extra previews are removed with their
@@ -73,6 +79,12 @@ ROOT=${APERCUS_ROOT:-/srv/apercus}
 PROJECTS_DIR=${APERCUS_PROJECTS:-$HERE/projects}
 DOMAIN=${PREVIEW_DOMAIN:-gbodin.cloud}
 MAX_PREVIEWS=${MAX_PREVIEWS:-3}
+# Previews the owner starts himself on the panel go past MAX_PREVIEWS, up to
+# this ceiling in all (the server's memory).
+MAX_RUNNING=${MAX_RUNNING:-6}
+# Which recent pull requests get a preview by themselves: those that wait for
+# the owner (`review`), `all`, or `none`. The others start on the panel.
+AUTO_START=${PREVIEW_AUTO_START:-review}
 MAX_AGE_DAYS=${MAX_AGE_DAYS:-7}
 HEALTH_RETRIES=${HEALTH_RETRIES:-36}
 HEALTH_INTERVAL=${HEALTH_INTERVAL:-5}
@@ -204,7 +216,8 @@ open_pulls() {
   else
     json=$(github_get pulls "/repos/$REPO/pulls?state=open&per_page=100") || return 1
   fi
-  REPO=$REPO MAX_AGE_DAYS=$MAX_AGE_DAYS META=$PULLS_META THREAD_LINK_PATTERN=$THREAD_LINK_PATTERN \
+  REPO=$REPO PROJECT=$PROJECT REQUESTS_DIR=$REQUESTS_DIR REVIEW_LABELS=$REVIEW_LABELS AUTO_START=$AUTO_START \
+    MAX_AGE_DAYS=$MAX_AGE_DAYS META=$PULLS_META THREAD_LINK_PATTERN=$THREAD_LINK_PATTERN \
     TEST_HEADING=$TEST_HEADING SUMMARY_HEADING=$SUMMARY_HEADING python3 -I "$LIB/pulls.py" <<<"$json"
 }
 
@@ -684,7 +697,7 @@ write_index() {
 merge_index() {
   [[ -d $PUBLIC_DIR ]] || return 0
   # shellcheck disable=SC2046 # one name per word, checked by `projects`
-  ROOT=$ROOT PUBLIC_DIR=$PUBLIC_DIR CHECKED_AT=$CHECKED_AT SYNC_EVERY=$SYNC_EVERY \
+  ROOT=$ROOT MAX_PREVIEWS=$MAX_PREVIEWS MAX_RUNNING=$MAX_RUNNING PUBLIC_DIR=$PUBLIC_DIR CHECKED_AT=$CHECKED_AT SYNC_EVERY=$SYNC_EVERY \
     TOKEN_EXPIRES=$(github_env GITHUB_TOKEN_EXPIRES) TOKEN_WARN_DAYS=$TOKEN_WARN_DAYS \
     TOKEN_SET=$([[ -n $(github_env GITHUB_TOKEN) ]] && echo 1) \
     python3 -I "$LIB/merge_index.py" $(projects)
@@ -746,7 +759,7 @@ builds() {
 # does not answer, one `hold <running previews>` line: the project is left as
 # it is, and its previews keep their slots.
 plan() {
-  local pulls n sha visual updated version found=0 waiting=() dir held=0
+  local pulls n sha visual updated asked version found=0 waiting=() dir held=0
   # Left by a run that was stopped halfway: this run decides again.
   rm -f "${PREVIEWS_DIR:?}"/pr-*/.deploying "${PREVIEWS_DIR:?}"/pr-*/.removing
   : >"$PLAN"
@@ -758,20 +771,20 @@ plan() {
     echo "hold $held" >"$PLAN"
     return 1
   fi
-  while read -r n sha visual updated; do
+  while read -r n sha visual updated asked; do
     [[ -n ${n:-} ]] || continue
-    ((found < MAX_PREVIEWS)) || break
+    ((found < MAX_RUNNING)) || break
     valid_number "$n" || continue
     version=pr-$n-${sha:0:7}
     if [[ $(running_version "$n") == "$version" || $(failed_version "$n") == "$version" ]]; then
-      echo "$n $sha keep $visual $updated" >>"$PLAN"
+      echo "$n $sha keep $visual $updated $asked" >>"$PLAN"
     elif image_exists "$version"; then
-      echo "$n $sha deploy $visual $updated" >>"$PLAN"
+      echo "$n $sha deploy $visual $updated $asked" >>"$PLAN"
     else
       waiting+=("$n:$sha")
       # The new commit's images are still building: keep the running one.
       [[ -n $(running_version "$n") ]] || continue
-      echo "$n $sha keep $visual $updated" >>"$PLAN"
+      echo "$n $sha keep $visual $updated $asked" >>"$PLAN"
     fi
     found=$((found + 1))
   done <<<"$pulls"
@@ -870,7 +883,7 @@ sync() {
   forgotten || failed=1
   each plan || failed=1
   # shellcheck disable=SC2046 # one name per word, checked by `projects`
-  ROOT=$ROOT MAX_PREVIEWS=$MAX_PREVIEWS python3 -I "$LIB/allocate.py" $(projects)
+  ROOT=$ROOT MAX_PREVIEWS=$MAX_PREVIEWS MAX_RUNNING=$MAX_RUNNING python3 -I "$LIB/allocate.py" $(projects)
   # Remove first, whatever the project, so the memory is free before anything
   # starts.
   each mark || failed=1

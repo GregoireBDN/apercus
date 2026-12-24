@@ -9,6 +9,7 @@ for item in os.environ["WAITING"].split():
     # The latest run of that commit (GitHub lists the newest first).
     run = next((r for r in runs if isinstance(r, dict) and r.get("head_sha") == sha), None)
     if not run:
+        out[n] = {"state": "no-image", "since": ""}
         continue
     since = str(run.get("run_started_at") or run.get("created_at") or "")
     if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since):
@@ -17,6 +18,8 @@ for item in os.environ["WAITING"].split():
         out[n] = {"state": "building", "since": since}
     elif run.get("conclusion") == "failure":
         out[n] = {"state": "build-failed", "since": since}
+    else:
+        out[n] = {"state": "no-image", "since": ""}
 tmp = os.environ["OUT"] + ".tmp"
 with open(tmp, "w") as f:
     json.dump(out, f)

@@ -104,27 +104,43 @@ for d in glob.glob(os.path.join(root, "pr-*")):
         "autoSignIn": (env(text, "PREVIEW_AUTO_SIGN_IN") or "true") == "true",
         "reset": read(os.path.join(d, ".reset")).strip(),
     })
-# Open pull requests with no preview yet, their images being built (or failed).
+# Every other open pull request: no preview. Asked for, or due by itself, it
+# waits for its images (being built, failed, none for this commit) or for a
+# place (`queued`); else it is `idle`, until the owner starts it.
 known = {p["number"] for p in previews}
-for n, build in builds.items():
-    if not re.fullmatch(r"[1-9][0-9]{0,5}", n) or int(n) in known or not isinstance(build, dict):
+for n, info in meta.items():
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", n) or int(n) in known or not isinstance(info, dict):
         continue
-    if build.get("state") not in ("building", "build-failed") or n not in meta:
-        continue
-    info = meta[n]
+    build = builds.get(n) if isinstance(builds.get(n), dict) else {}
+    wanted = info.get("want") in ("on", "auto")
+    state = "idle"
+    if wanted:
+        state = build["state"] if build.get("state") in ("building", "build-failed", "no-image") else "queued"
     labels = info.get("labels", [])
+    thread = str(info.get("thread") or "")
+    if not re.fullmatch(os.environ["THREAD_LINK_PATTERN"], thread):
+        thread = ""
     previews.append({
         "project": project, "number": int(n), "label": project_label + " #" + n,
         "title": info.get("title") or "Pull request #" + n,
         "summary": str(info.get("summary") or "")[:200],
         "labels": labels, "visual": "visuel" in labels,
-        "state": build["state"], "updating": False, "since": str(build.get("since") or "")[:20],
+        "state": state, "updating": False, "since": str(build.get("since") or "")[:20] if wanted else "",
         "version": "", "url": "https://%s-pr-%s.%s" % (project, n, domain),
         "pullUrl": "https://github.com/%s/pull/%s" % (repo, n),
-        "review": False, "sha": "", "threadUrl": "", "merge": None,
+        "review": not info.get("draft") and bool(review_labels & set(labels)),
+        "sha": "", "threadUrl": thread, "merge": None,
         "look": default_look, "autoSignIn": True, "reset": "",
     })
-previews.sort(key=lambda p: (not p["visual"], -p["number"]))
+for p in previews:
+    info = meta.get(str(p["number"]), {})
+    # `on` or `off`: what the owner asked; `auto`: it starts by itself.
+    p["want"] = info.get("want") if info.get("want") in ("on", "off", "auto") else ""
+    p["draft"] = info.get("draft") is True
+    p["updated"] = info.get("updated") if isinstance(info.get("updated"), int) else 0
+# Those with a preview first, then those that wait, then the rest.
+waiting = ("queued", "building", "build-failed", "no-image")
+previews.sort(key=lambda p: ((p["state"] == "idle") * 2 + (p["state"] in waiting), not p["visual"], -p["number"]))
 part = {"name": project, "label": project_label, "logo": os.environ["LOGO"], "looks": looks, "previews": previews}
 tmp = os.path.join(root, ".index.json.tmp")
 with open(tmp, "w") as f:

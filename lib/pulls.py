@@ -3,6 +3,23 @@ repo = os.environ["REPO"].lower()
 meta = {}
 limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=int(os.environ["MAX_AGE_DAYS"]))
 rows = []
+review_labels = set(os.environ["REVIEW_LABELS"].split(","))
+auto_start = os.environ["AUTO_START"]
+# What the owner asked on the panel for pull request N: `on` or `off` and
+# when, or nothing.
+def asked(number):
+    try:
+        with open(os.path.join(os.environ["REQUESTS_DIR"], "%s-pr-%d.json" % (os.environ["PROJECT"], number)), "rb") as f:
+            raw = f.read(4097)
+        ask = json.loads(raw).get("preview") if len(raw) <= 4096 else None
+    except (OSError, ValueError, AttributeError):
+        return "", 0
+    if not isinstance(ask, dict) or ask.get("want") not in ("on", "off"):
+        return "", 0
+    at = ask.get("at")
+    if not isinstance(at, int) or isinstance(at, bool) or not 0 < at < 2**40:
+        return "", 0
+    return ask["want"], at
 def heading_of(name):
     return re.compile(r"^##[ \t]*" + re.escape(name) + r"[ \t]*(?:\n|\Z)", re.M | re.I)
 heading = heading_of(os.environ["TEST_HEADING"])
@@ -57,11 +74,19 @@ for pr in pulls:
         continue
     updated = datetime.datetime.fromisoformat(pr["updated_at"].replace("Z", "+00:00"))
     sha = head.get("sha") or ""
-    if updated < limit or not re.fullmatch(r"[0-9a-f]{40}", sha):
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
         continue
     labels = [str(l.get("name", ""))[:50] for l in pr.get("labels") or [] if isinstance(l, dict)]
     visual = "visuel" in labels
-    rows.append((visual, updated, int(pr["number"]), sha))
+    # A preview starts when the owner asked for it, or by itself for a recent
+    # pull request (AUTO_START: those that wait for him, all, or none), until
+    # he stops it.
+    want, at = asked(int(pr["number"]))
+    review = pr.get("draft") is not True and bool(review_labels & set(labels))
+    if not want and updated >= limit and (auto_start == "all" or (auto_start == "review" and review)):
+        want = "auto"
+    if want in ("on", "auto"):
+        rows.append((at if want == "on" else 0, visual, updated, int(pr["number"]), sha))
     # The Claude thread that opened it, from the attribution line of its body.
     link = re.search(r"\[project thread\]\((https://[^)\s]{1,300})\)", str(pr.get("body") or ""))
     thread = link.group(1) if link and re.fullmatch(os.environ["THREAD_LINK_PATTERN"], link.group(1)) else ""
@@ -74,10 +99,12 @@ for pr in pulls:
         "sha": sha,
         "thread": thread,
         "steps": steps(str(pr.get("body") or "")),
+        "want": want,
+        "updated": int(updated.timestamp()),
     }
 tmp = os.environ["META"] + ".tmp"
 with open(tmp, "w") as f:
     json.dump(meta, f)
 os.replace(tmp, os.environ["META"])
-for visual, updated, number, sha in sorted(rows, reverse=True):
-    print(number, sha, int(visual), int(updated.timestamp()))
+for at, visual, updated, number, sha in sorted(rows, reverse=True):
+    print(number, sha, int(visual), int(updated.timestamp()), at)

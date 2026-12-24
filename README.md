@@ -17,7 +17,8 @@ sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
 ```
 
 - **Le serveur vient chercher** : aucun workflow n'a de clé du serveur. Le moteur et les réglages viennent du `main` de ce dépôt, les fichiers Docker du `main` du projet. Une PR n'apporte que des images.
-- **Places** : 3 aperçus au total (`MAX_PREVIEWS`). Chaque projet qui a une PR prête en a d'abord un, puis viennent les PR `visuel`, puis les plus récentes.
+- **À la demande** : le panneau liste toutes les PR ouvertes du dépôt. Celles qui attendent le propriétaire (`visuel`, `à-valider`) démarrent seules ; les autres par « Lancer l'aperçu ». « Arrêter » retire un aperçu et libère sa place (`PREVIEW_AUTO_START` : `review`, `all` ou `none`).
+- **Places** : 3 aperçus au plus démarrent seuls (`MAX_PREVIEWS`) : un par projet d'abord, puis les PR `visuel`, puis les plus récentes. Ceux lancés à la main passent au-delà, jusqu'à 6 en tout (`MAX_RUNNING`) ; au plafond, la demande la plus ancienne attend une place.
 - **Isolement** : réseau `previews`, jamais celui de la production, et `lib/check-compose-policy.sh` refuse toute configuration qui donnerait l'hôte à un conteneur.
 - **Mise à jour** : le serveur suit le `main` de ce dépôt (`bin/update`, toutes les 5 minutes au plus). **Fusionner ici, c'est déployer** : `main` doit être protégé. Seuls les fichiers de `systemd/` se copient à la main.
 
