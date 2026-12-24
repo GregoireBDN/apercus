@@ -30,7 +30,7 @@
 //
 // Node's standard library only: nothing to install, run read-only by
 // panel/compose.yml.
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -773,9 +773,19 @@ export async function renderProject(name, url, userAgent = '') {
   })
 }
 
+// icon.svg drawn at 180 × 180, 64 colours (iOS rounds the corners itself).
+const ICON_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAMAAAAKE/YAAAAAq1BMVEXs6eDowi7T09Dbzp3GvJM1s8KurKbOrCpIplqvnaNdm31XmmOkmJmVk4xekHdOi1tsa2ZdXFk6o7VBmFdAlFA8i1IiWF21UqCjVJlTUk43UqkhVVofU1nWQjq+PDSrQWCfQFxvN2NcQm5HRoVFOm1ETGM/QYhEK2U6KngtTLAvI1MkN3YeK1MdNzkYKy0qKigqJFIqIU4hIR4bGxocFxoYGBYVFRQUFBQUFBOLxk3SAAABEklEQVR42u3SR1OCMRSG0SD2igXsDQVsgIoC//+Xuc3mnfl2zDjn2WfuuUlKSbVbqd2N1Ol2aO88dX+bGr6mCjQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDT0StFrqfWt1OFJqnsWOrpIPdylnq5SJa7zPk89xmv7SUcm8XF6ccxm/gXQ0NDQ0NDQ0ND/Ef2RGhyk9neq+qOqt6/Q5811aPxd9busuuykSlz0uDTq+aVRizRmNq2azRsFDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDb0q9B/2yyxUbrr11gAAAABJRU5ErkJggg==',
+  'base64',
+)
+
+// The icon's address carries its hash: browsers keep a tab icon for days, so a
+// new drawing needs a new address to show up.
+const ICON_URL = `/apple-touch-icon.png?v=${createHash('sha256').update(ICON_PNG).digest('hex').slice(0, 8)}`
+
 // The page as a home-screen app: name, icon, full screen, the page's colours.
-const HEAD_ICONS = `<link rel="icon" type="image/png" href="/apple-touch-icon.png">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+const HEAD_ICONS = `<link rel="icon" type="image/png" href="${ICON_URL}">
+<link rel="apple-touch-icon" href="${ICON_URL}">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="apple-mobile-web-app-title" content="${escape(APP_NAME)}">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -791,16 +801,8 @@ const MANIFEST = JSON.stringify({
   display: 'standalone',
   background_color: '#eef1f6',
   theme_color: '#eef1f6',
-  icons: [
-    { src: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
-  ],
+  icons: [{ src: ICON_URL, sizes: '180x180', type: 'image/png' }],
 })
-
-// icon.svg drawn at 180 × 180, 64 colours (iOS rounds the corners itself).
-const ICON_PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAMAAAAKE/YAAAAAq1BMVEXs6eDowi7T09Dbzp3GvJM1s8KurKbOrCpIplqvnaNdm31XmmOkmJmVk4xekHdOi1tsa2ZdXFk6o7VBmFdAlFA8i1IiWF21UqCjVJlTUk43UqkhVVofU1nWQjq+PDSrQWCfQFxvN2NcQm5HRoVFOm1ETGM/QYhEK2U6KngtTLAvI1MkN3YeK1MdNzkYKy0qKigqJFIqIU4hIR4bGxocFxoYGBYVFRQUFBQUFBOLxk3SAAABEklEQVR42u3SR1OCMRSG0SD2igXsDQVsgIoC//+Xuc3mnfl2zDjn2WfuuUlKSbVbqd2N1Ol2aO88dX+bGr6mCjQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDT0StFrqfWt1OFJqnsWOrpIPdylnq5SJa7zPk89xmv7SUcm8XF6ccxm/gXQ0NDQ0NDQ0ND/Ef2RGhyk9neq+qOqt6/Q5811aPxd9busuuykSlz0uDTq+aVRizRmNq2azRsFDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDb0q9B/2yyxUbrr11gAAAABJRU5ErkJggg==',
-  'base64',
-)
 
 async function readForm(req) {
   const chunks = []
