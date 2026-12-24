@@ -36,10 +36,19 @@ try:
     every = int(os.environ.get("SYNC_EVERY", ""))
 except ValueError:
     every = 30
+# The ceiling reached: the preview that gives its place to the next ask.
+last = None
+try:
+    with open(os.path.join(os.environ["ROOT"], ".last")) as f:
+        name, number = f.read().split()
+    last = {"project": name, "number": int(number)}
+except (OSError, ValueError):
+    pass
 index = {
     "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "checkedAt": checked,
     "checkEvery": every,
+    "slots": {"auto": int(os.environ["MAX_PREVIEWS"]), "max": int(os.environ["MAX_RUNNING"]), "last": last},
     "projects": projects,
     "previews": previews,
     "visual": [p for p in previews if p["visual"]],

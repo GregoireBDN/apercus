@@ -205,7 +205,12 @@ export async function readRequest(preview) {
 export function nextRequest(
   current,
   form,
-  { preview, client, looks = DEFAULT_LOOKS.map((l) => l.value) } = {},
+  {
+    preview,
+    client,
+    looks = DEFAULT_LOOKS.map((l) => l.value),
+    now = Date.now(),
+  } = {},
 ) {
   const next = {}
   if (looks.includes(current.look)) next.look = current.look
@@ -228,9 +233,19 @@ export function nextRequest(
   ) {
     next.merge = { id: merge.id, sha: merge.sha, client: merge.client }
   }
+  // Started or stopped by hand before: kept, with its time.
+  if (validAsk(current.preview)) {
+    next.preview = { want: current.preview.want, at: current.preview.at }
+  }
   const look = form.get('look')
   const auto = form.get('autoSignIn')
   let changed = false
+  // Start or stop the preview: the engine gives the latest asks their place.
+  const want = form.get('preview')
+  if (want === 'on' || want === 'off') {
+    next.preview = { want, at: Math.floor(now / 1000) }
+    changed = true
+  }
   if (looks.includes(look)) {
     next.look = look
     changed = true
@@ -256,6 +271,14 @@ export function nextRequest(
   }
   return changed ? next : null
 }
+
+/** What the owner asked of a preview: `on` or `off`, and when (seconds). */
+const validAsk = (ask) =>
+  Boolean(ask) &&
+  typeof ask === 'object' &&
+  (ask.want === 'on' || ask.want === 'off') &&
+  Number.isInteger(ask.at) &&
+  ask.at > 0
 
 async function writeRequest(preview, request) {
   const file = join(REQUESTS_DIR, `${keyOf(preview)}.json`)
@@ -312,6 +335,7 @@ const ICONS = {
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   cross: '<path d="M6 6l12 12M18 6L6 18"/>',
   you: '<path d="M5 12h13M13 6l6 6-6 6"/>',
+  stop: '<path d="M7 7h10v10H7z"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M15 8l3 3"/>',
 }
 const ico = (name) =>
@@ -439,8 +463,43 @@ const STATES = {
   up: ['ready', 'check', 'Prête'],
   failed: ['bad', 'cross', 'Échec'],
   removing: ['gone', 'trash', 'Suppression'],
+  idle: ['off', 'stop', 'Sans aperçu'],
+  queued: ['off', 'hourglass', "En attente d'une place"],
+  'no-image': ['off', 'cross', "Pas d'images pour ce commit"],
 }
 const TRANSITIONS = new Set(['building', 'starting', 'removing'])
+// No preview: an open pull request the owner can start (`idle`), one that
+// waits for a place (`queued`) or has no images for its commit (`no-image`).
+const WITHOUT = new Set(['idle', 'queued', 'no-image'])
+/** Holds one of the server's places: its containers exist, or are coming. */
+const holdsPlace = (preview) =>
+  ['up', 'starting', 'failed'].includes(preview.state)
+/** A start or a stop asked on the panel that the engine has not done yet. */
+function askPending(preview, request) {
+  if (!validAsk(request.preview)) return ''
+  if (request.preview.want === 'on' && preview.state === 'idle') return 'on'
+  if (
+    request.preview.want === 'off' &&
+    !['idle', 'removing'].includes(preview.state)
+  )
+    return 'off'
+  return ''
+}
+/** The places of the server: how many run, of how many, in cells. */
+function places(index, previews) {
+  const max = Number.isInteger(index.slots?.max) ? index.slots.max : 0
+  if (max < 1 || max > 12) return ''
+  const used = Math.min(previews.filter(holdsPlace).length, max)
+  const auto = Number.isInteger(index.slots?.auto) ? index.slots.auto : max
+  const cells = Array.from({ length: max }, (_, i) =>
+    i < used ? '<i class="on"></i>' : '<i></i>',
+  ).join('')
+  return `<section class="places" aria-label="Places du serveur">
+      <p><b>${used} en marche</b> sur ${max} places</p>
+      <div class="meter" aria-hidden="true">${cells}</div>
+      <p class="places-rule">Jusqu'à ${auto} démarrent tout seuls, les suivants à ta demande.</p>
+    </section>`
+}
 const FAILURES = new Set(['failed', 'build-failed'])
 /** Waiting for the owner's answer: running, its pull request ready for review. */
 const awaitsOwner = (preview) =>
@@ -578,22 +637,54 @@ function cardText(preview, withSummary = true) {
 /** A preview that cannot be opened (building, starting, failed, being
  * removed): its state, number and title; minutes gone while it builds, a way
  * out when it failed. */
-function waitingCard(preview, project) {
+function waitingCard(preview, project, request, { confirmStart, last }) {
   const failed = FAILURES.has(preview.state)
+  const without = WITHOUT.has(preview.state)
+  const ask = askPending(preview, request)
+  const action = `/pr/${pathOf(preview)}`
+  const github = `<a class="tool" href="${escape(preview.pullUrl)}">GitHub ${ico('open')}</a>`
+  // Stop it, or take it out of the queue: whatever is asked for and not gone.
+  const stop =
+    preview.state !== 'idle' && preview.state !== 'removing' && !ask
+      ? stopTool(preview, preview.state === 'queued' ? 'Retirer' : 'Arrêter')
+      : ''
+  let bar = ''
+  if (preview.state === 'idle' && confirmStart && last) {
+    // Every place taken: starting this one puts another back in the queue.
+    bar = `<form method="post" action="${action}" class="card-bar asking">
+      <p>Toutes les places sont prises. Lancer celui-ci met en attente « ${escape(last.title)} » (#${last.number}).</p>
+      <a class="btn" href="${cardLink(preview)}">Annuler</a><button name="preview" value="on" class="btn primary">${ico('play')}Lancer</button>
+    </form>`
+  } else if (preview.state === 'idle' && !ask) {
+    bar = `<div class="card-bar">${
+      last
+        ? `<a class="btn" href="${cardLink(preview, 'lancer')}">${ico('play')}Lancer l'aperçu</a>`
+        : `<form method="post" action="${action}" class="bar-form"><button name="preview" value="on" class="btn">${ico('play')}Lancer l'aperçu</button></form>`
+    }<div class="tools">${github}</div></div>`
+  } else if (failed) {
+    bar = `<div class="card-bar"><a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a><div class="tools">${stop}${github}</div></div>`
+  } else if (stop) {
+    bar = `<div class="card-bar"><div class="tools">${stop}${github}</div></div>`
+  }
+  const waits = {
+    on: "Démarrage demandé : moins d'une minute.",
+    off: 'Arrêt demandé…',
+  }[ask]
   return `
-  <article class="card${preview.state === 'removing' ? ' gone' : ''}" id="${keyOf(preview)}">
+  <article class="card${preview.state === 'removing' ? ' gone' : ''}${without ? ' without' : ''}" id="${keyOf(preview)}">
     <div class="card-main">
     ${cardTop(preview, project)}
     ${cardText(preview, false)}
     ${preview.state === 'building' ? meter(preview) : ''}
+    ${waits ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${waits}</p>` : ''}
     </div>
-    ${
-      failed
-        ? `<div class="card-bar"><a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a><div class="tools"><a class="tool" href="${escape(preview.pullUrl)}">GitHub ${ico('open')}</a></div></div>`
-        : ''
-    }
+    ${bar}
   </article>`
 }
+
+/** « Arrêter »: a quiet button of the bar, which frees the preview's place. */
+const stopTool = (preview, word) =>
+  `<form method="post" action="/pr/${pathOf(preview)}" class="tool-form"><button name="preview" value="off" class="tool">${ico('stop')}${word}</button></form>`
 
 /** The settings of a card, open: one named row each. Its look (a choice when
  * its project offers several), the demo sign-in, fresh demo data (confirmed
@@ -642,9 +733,13 @@ function card(
     mergeEnabled,
     looks,
     userAgent,
+    confirmStart,
+    last,
   },
 ) {
-  if (preview.state !== 'up') return waitingCard(preview, project)
+  if (preview.state !== 'up')
+    return waitingCard(preview, project, request, { confirmStart, last })
+  const stopping = askPending(preview, request) === 'off'
   // A look asked before that is no longer offered: the running one.
   const look = looks.some((l) => l.value === request.look)
     ? request.look
@@ -660,7 +755,7 @@ function card(
     ${cardTop(preview, project)}
     ${cardText(preview)}
     ${decision.outcome ?? ''}
-    ${busy ? '<p class="pending"><span class="work" aria-hidden="true"><span></span></span>Application en cours…</p>' : ''}
+    ${busy || stopping ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${stopping ? 'Arrêt demandé…' : 'Application en cours…'}</p>` : ''}
     </div>
     ${
       decision.confirm ??
@@ -671,6 +766,7 @@ function card(
         ${steps(preview)}
         <a class="tool" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>
         <a class="tool" href="${cardLink(preview, open ? '' : 'reglages')}" aria-expanded="${open}">${ico('settings')}Réglages</a>
+        ${stopping ? '' : stopTool(preview, 'Arrêter')}
       </div>
     </div>`
     }
@@ -800,7 +896,8 @@ function projectStatus(previews) {
  * yellow, or else all of them. */
 function appTab({ href, picture, label, previews, current }) {
   const review = previews.filter(awaitsOwner).length
-  const total = previews.length
+  // Those that run or are on their way; the pull requests without one don't count.
+  const total = previews.filter((p) => !WITHOUT.has(p.state)).length
   const count = review
     ? `<span class="count attn" aria-label="${review} à valider">${review}</span>`
     : `<span class="count" aria-label="${total ? `${total} aperçu${total > 1 ? 's' : ''}` : 'aucun aperçu'}">${total}</span>`
@@ -848,6 +945,8 @@ const GROUPS = [
   ['Prêtes', (p) => p.state === 'up' && !awaitsOwner(p)],
   ['En échec', (p) => FAILURES.has(p.state)],
   ['En cours de suppression', (p) => p.state === 'removing'],
+  ['En attente', (p) => p.state === 'queued' || p.state === 'no-image'],
+  ['Sans aperçu', (p) => p.state === 'idle'],
 ]
 
 /** One page of the panel: the top bar, the apps, then the list. Its script
@@ -908,7 +1007,19 @@ export async function renderList(name, url, userAgent = '') {
         request: await readRequest(row.preview),
       })),
   )
-  const busy = rows.some((r) => pending(r.preview, r.request, r.owner.looks))
+  const busy = rows.some(
+    (r) =>
+      pending(r.preview, r.request, r.owner.looks) ||
+      askPending(r.preview, r.request),
+  )
+  // Every place taken: the preview the next start puts back in the queue.
+  const last =
+    index.slots?.last &&
+    findPreview(
+      index,
+      index.slots.last.project,
+      String(index.slots.last.number),
+    )
   const asked = (what, preview) => url.searchParams.get(what) === keyOf(preview)
   const groups = GROUPS.map(([label, test]) => {
     const cards = rows
@@ -922,6 +1033,8 @@ export async function renderList(name, url, userAgent = '') {
           mergeEnabled: index.mergeToken?.enabled === true,
           looks: r.owner.looks,
           userAgent,
+          confirmStart: asked('lancer', r.preview),
+          last: last || null,
         }),
       )
     return cards.length
@@ -942,16 +1055,22 @@ export async function renderList(name, url, userAgent = '') {
       project ? project.name : '',
     ),
     body:
-      groups ||
+      (groups &&
+        places(
+          index,
+          index.previews.filter((p) =>
+            projects.some((o) => o.name === p.project),
+          ),
+        ) + groups) ||
       (project
         ? empty(
             `Aucun aperçu pour ${project.label}`,
-            'Une pull request ouverte en crée un ici.',
+            'Une pull request ouverte apparaît ici.',
           )
         : projects.length
           ? empty(
               'Aucun aperçu',
-              'Une pull request ouverte sur une de tes apps en crée un ici.',
+              'Une pull request ouverte sur une de tes apps apparaît ici.',
             )
           : empty('Aucune app', 'Un projet se déclare dans projects/.')),
   })

@@ -16,7 +16,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 ## Parler
 
 - Français, tutoiement, mots de tous les jours. Une carte porte le titre et la phrase que la pull request donne dans sa section « Aperçu ».
-- Un bouton est un verbe : « Ouvrir », « Tester », « Fusionner », « Corriger », « Annuler », « Effacer ».
+- Un bouton est un verbe : « Ouvrir », « Tester », « Fusionner », « Corriger », « Lancer », « Arrêter », « Annuler », « Effacer ».
 - Un état est un mot, avec sa durée quand on la connaît : « À valider », « Prête », « Construction · ~4 min », « Démarrage · ~1 min », « Échec des images », « Suppression ».
 - Un avis est une phrase entière qui dit la conséquence : « Jeton GitHub expiré : la fusion est coupée. »
 - Quand une action manque, dire pourquoi à sa place : « Pas encore à valider : la fusion viendra quand la pull request sera prête. »
@@ -89,6 +89,14 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 4. Les réglages, ouverts sous le bandeau par leur lien.
 
 Sur un téléphone, les deux boutons se partagent la première ligne du bandeau et les liens la seconde ; à partir de 720 px tout tient sur une ligne. Demander de fusionner remplace le bandeau par la question. Une carte qu'on ne peut pas ouvrir s'arrête à l'étape 2, avec sa jauge ; en échec, son bandeau porte « Corriger » et « GitHub ».
+
+## Les places et les aperçus à la demande
+
+- En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase.
+- Une pull request **sans aperçu** a une carte en creux (un filet, pas de fond), comme une place libre : son état gris, son titre, « Lancer l'aperçu » en bouton discret et « GitHub ». Le noir reste à « Ouvrir ».
+- « Arrêter » est un lien discret au bout du bandeau de toute carte qui tient une place ; « Retirer » sur une carte qui attend une place.
+- Quand toutes les places sont prises, « Lancer » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
+- Les groupes, dans l'ordre : À valider, En préparation, Prêtes, En échec, En cours de suppression, En attente, Sans aperçu.
 
 ## Mouvement
 

@@ -1,6 +1,13 @@
 // Tests of the previews' settings panel: `node --test panel/`.
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, writeFile, mkdir } from 'node:fs/promises'
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  writeFile,
+  mkdir,
+  rm,
+} from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -522,6 +529,102 @@ test("preview.sh's answer shows on the card; the token's expiry a month ahead", 
   } finally {
     await writeIndex()
   }
+})
+
+test('previews on demand: every pull request is listed, started and stopped from its card', async () => {
+  const slots = { auto: 3, max: 6, last: null }
+  const write = (list, last = null) =>
+    writeFile(
+      join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
+      JSON.stringify({
+        projects: PROJECTS,
+        previews: list,
+        visual: [],
+        mergeToken: { enabled: true, expires: '', expiresSoon: false },
+        slots: { ...slots, last },
+      }),
+    )
+  const list = [
+    preview(30),
+    preview(31, { state: 'starting' }),
+    preview(32, { state: 'queued', version: '' }),
+    preview(33, { state: 'idle', version: '', title: 'Sans <aperçu>' }),
+    preview(34, { state: 'no-image', version: '' }),
+  ]
+  await write(list)
+  const html = await (await fetch(base + '/app/capi')).text()
+  const cardOf = (page, n) =>
+    page.split(`id="capi-pr-${n}"`)[1].split('</article>')[0]
+  // The places: two of six, the pull requests without a preview don't count.
+  assert.match(html, /<b>2 en marche<\/b> sur 6 places/)
+  assert.equal(html.match(/<i class="on">/g).length, 2)
+  assert.match(html, /aria-label="2 aperçus">2</)
+  assert.match(html, />En attente<\/h2>[\s\S]*>Sans aperçu<\/h2>/)
+  // No preview: its state, its title, a button that starts it.
+  assert.match(cardOf(html, 33), /s-off.*Sans aperçu/)
+  assert.match(cardOf(html, 33), /Sans &lt;aperçu&gt;/)
+  assert.match(
+    cardOf(html, 33),
+    /<button name="preview" value="on" class="btn">.*Lancer l'aperçu/,
+  )
+  assert.doesNotMatch(cardOf(html, 33), /Ouvrir <|value="off"/)
+  // Running, starting or queued: it can be stopped.
+  assert.match(cardOf(html, 30), /name="preview" value="off".*Arrêter/)
+  assert.match(cardOf(html, 31), /name="preview" value="off".*Arrêter/)
+  assert.match(cardOf(html, 32), /En attente d&#39;une place/)
+  assert.match(cardOf(html, 32), /name="preview" value="off".*Retirer/)
+  assert.match(cardOf(html, 34), /Pas d&#39;images pour ce commit/)
+
+  const started = await post('/pr/capi/33', 'preview=on')
+  assert.equal(started.status, 303)
+  const asked = await request(33)
+  assert.equal(asked.preview.want, 'on')
+  assert.ok(Math.abs(asked.preview.at - Date.now() / 1000) < 5)
+  const waiting = await (await fetch(base + '/app/capi')).text()
+  assert.match(cardOf(waiting, 33), /Démarrage demandé/)
+  assert.doesNotMatch(cardOf(waiting, 33), /<button/)
+  assert.match(waiting, /http-equiv="refresh" content="5"/)
+
+  await post('/pr/capi/30', 'preview=off')
+  assert.equal((await request(30)).preview.want, 'off')
+  const stopping = await (await fetch(base + '/app/capi')).text()
+  assert.match(cardOf(stopping, 30), /Arrêt demandé/)
+  assert.doesNotMatch(cardOf(stopping, 30), /value="off"/)
+  // A setting changed later keeps the ask; anything else is refused.
+  await post('/pr/capi/30', 'autoSignIn=off')
+  assert.deepEqual(Object.keys(await request(30)).sort(), [
+    'autoSignIn',
+    'preview',
+  ])
+  assert.equal((await post('/pr/capi/31', 'preview=maybe')).status, 400)
+  assert.deepEqual(
+    nextRequest(
+      { preview: { want: 'on', at: 'x' } },
+      new URLSearchParams('look=local'),
+      { looks: ['local'] },
+    ),
+    { look: 'local' },
+  )
+
+  // Every place taken: starting one more names the preview that will wait.
+  await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-33.json'))
+  await write(list, { project: 'capi', number: 31 })
+  const full = await (await fetch(base + '/app/capi')).text()
+  assert.match(
+    cardOf(full, 33),
+    /href="\/app\/capi\?lancer=capi-pr-33#capi-pr-33"/,
+  )
+  assert.doesNotMatch(cardOf(full, 33), /<button/)
+  const confirm = await (
+    await fetch(base + '/app/capi?lancer=capi-pr-33')
+  ).text()
+  assert.match(
+    cardOf(confirm, 33),
+    /Toutes les places sont prises\. Lancer celui-ci met en attente « Title 31 » \(#31\)/,
+  )
+  assert.match(cardOf(confirm, 33), /<button name="preview" value="on"/)
+  await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-30.json'))
+  await writeIndex()
 })
 
 test('each state has its tag; only a ready preview can be opened', async () => {

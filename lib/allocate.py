@@ -19,20 +19,46 @@ for name in sys.argv[1:]:
 
 
 def rank(line):
-    return line[3] == "1", int(line[4])
+    return int(line[5]), line[3] == "1", int(line[4])
 
 
 keep = {name: [] for name in plans}
-# One slot per project first, for its best pull request.
-rest = []
-for name in sorted((n for n in plans if plans[n]), key=lambda n: rank(plans[n][0]), reverse=True):
-    if slots > 0:
-        keep[name].append(plans[name][0])
-        slots -= 1
-    rest += [(rank(line), name, line) for line in plans[name][1:]]
-rest.sort(key=lambda item: item[0], reverse=True)
-for _, name, line in rest[: max(slots, 0)]:
-    keep[name].append(line)
+order = []
+room = int(os.environ["MAX_RUNNING"]) - (int(os.environ["MAX_PREVIEWS"]) - slots)
+
+
+def give(group, limit):
+    global room
+    for _, name, line in sorted(group, key=lambda item: item[0], reverse=True):
+        if room > 0 and len(order) < limit:
+            keep[name].append(line)
+            order.append((name, line[0]))
+            room -= 1
+
+
+every = [(rank(line), name, line) for name in plans for line in plans[name]]
+# What the owner asked for always gets a place, the latest ask first, up to
+# the server's ceiling.
+give([item for item in every if int(item[2][5])], room)
+# Those that start by themselves share MAX_PREVIEWS places between them: one
+# per project first, for its best pull request, then the best of the rest.
+alone = [item for item in every if not int(item[2][5])]
+best, later = [], []
+for name in plans:
+    mine = sorted((item for item in alone if item[1] == name), key=lambda item: item[0], reverse=True)
+    best += mine[:1]
+    later += mine[1:]
+chosen = sorted(best, key=lambda item: item[0], reverse=True)[: max(slots, 0)]
+chosen += sorted(later, key=lambda item: item[0], reverse=True)[: max(slots - len(chosen), 0)]
+# One that already runs stays, whatever the owner started beside it; a new
+# one starts only under MAX_PREVIEWS in all.
+give([item for item in chosen if item[2][2] == "keep"], room + len(order))
+give([item for item in chosen if item[2][2] != "keep"], slots)
+# The ceiling reached: the one that would give its place to the next ask.
+with open(os.path.join(root, ".last.tmp"), "w") as f:
+    if room <= 0 and order:
+        f.write("%s %s\n" % order[-1])
+os.replace(os.path.join(root, ".last.tmp"), os.path.join(root, ".last"))
 for name, lines in keep.items():
     with open(os.path.join(root, name, ".keep"), "w") as f:
         f.writelines(" ".join(line) + "\n" for line in lines)

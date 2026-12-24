@@ -148,6 +148,8 @@ panel=$(cd "$here/../panel" && pwd)
 projects=$work/projects
 mkdir -p "$work/pulls" "$work/runs"
 export PREVIEW_GITHUB_RAW=$raw APERCUS_PROJECTS=$projects PREVIEW_COMPOSE_POLICY=$here/../lib/check-compose-policy.sh
+# As before previews on demand: every recent pull request starts by itself.
+export PREVIEW_AUTO_START=all
 export PREVIEW_PULLS_DIR=$work/pulls PREVIEW_RUNS_DIR=$work/runs HEALTH_RETRIES=2 HEALTH_INTERVAL=0
 
 fails=0
@@ -334,7 +336,7 @@ check "72 (visuel), 71, 73 deployed, not 74" '[[ -d $srv/capi/pr-71 && -d $srv/c
 index() { python3 -I -c "import json,sys; d=json.load(open('$srv/public/index.json')); print($1)"; }
 check "index: this sync's time and the timer's pause" '[[ $(index "d[\"checkEvery\"]") == 30 && $(index "d[\"checkedAt\"]") =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]]'
 cp "$srv/public/index.json" "$work/index-synced.json"
-check "index lists the three, visual first" '[[ $(index "[p[\"number\"] for p in d[\"previews\"]]") == "[72, 73, 71]" ]]'
+check "index lists the three, visual first, then the one that waits for a place" '[[ $(index "[(p[\"number\"], p[\"state\"]) for p in d[\"previews\"]]") == "[(72, '"'"'up'"'"'), (73, '"'"'up'"'"'), (71, '"'"'up'"'"'), (74, '"'"'queued'"'"')]" ]]'
 check "index: visual list, title, address, settings" '[[ $(index "[(p[\"number\"], p[\"title\"], p[\"url\"], p[\"look\"], p[\"autoSignIn\"]) for p in d[\"visual\"]]") == "[(72, '"'"'Title 72'"'"', '"'"'https://capi-pr-72.gbodin.cloud'"'"', '"'"'local'"'"', True)]" ]]'
 check "new previews: the Dév (local) look, demo sign-in on" 'grep -qx PREVIEW_APP_ENVIRONMENT=local "$srv/capi/pr-72/.env" && grep -qx PREVIEW_AUTO_SIGN_IN=true "$srv/capi/pr-72/.env"'
 
@@ -391,7 +393,7 @@ check "an invalid reset id is ignored" '[[ -z "$(calls)" ]]'
 
 echo "# a removed preview loses its request"
 run remove capi 71
-check "request and index entry gone" '[[ ! -e $srv/requests/capi-pr-71.json ]] && [[ $(index "[p[\"number\"] for p in d[\"previews\"]]") == "[72, 73]" ]]'
+check "request and index entry gone" '[[ ! -e $srv/requests/capi-pr-71.json ]] && [[ $(index "[p[\"number\"] for p in d[\"previews\"] if p[\"state\"] == \"up\"]") == "[72, 73]" ]]'
 
 echo "# merge from the panel: who waits for review, the tested commit, the thread link"
 reset
@@ -526,7 +528,45 @@ pulls 82:6
 runs
 run sync
 check "while removing, 81 was removing" '[[ $(python3 -I -c "import json; print({p[\"number\"]: p[\"state\"] for p in json.load(open(\"$state/index-at-down.json\"))[\"previews\"]}.get(81))") == removing ]]'
-check "then gone; a finished build without images is not listed" '[[ $(index "[p[\"number\"] for p in d[\"previews\"]]") == "[]" ]]'
+check "then gone; a finished build without images says so" '[[ $(index "[(p[\"number\"], p[\"state\"]) for p in d[\"previews\"]]") == "[(82, '"'"'no-image'"'"')]" ]]'
+
+echo "# previews on demand: only what waits for the owner starts by itself"
+reset
+ask() { echo "{\"preview\": {\"want\": \"$2\", \"at\": $3}}" >"$srv/requests/capi-pr-$1.json"; }
+wants() { index "[(p[\"number\"], p[\"state\"], p[\"want\"]) for p in sorted(d[\"previews\"], key=lambda p: p[\"number\"])]"; }
+mkdir -p "$srv/requests"
+pulls 101:5 102:6:::à-valider 103:20000
+for n in 101 102 103 104 105 106 107; do image $n; done
+PREVIEW_AUTO_START=review run sync
+check "102 (à valider) is up; 101 and the old 103 are listed, idle" '[[ $(wants) == "[(101, '"'"'idle'"'"', '"'"''"'"'), (102, '"'"'up'"'"', '"'"'auto'"'"'), (103, '"'"'idle'"'"', '"'"''"'"')]" ]]'
+check "index: three by themselves, six in all" '[[ $(index "(d[\"slots\"][\"auto\"], d[\"slots\"][\"max\"], d[\"slots\"][\"last\"])") == "(3, 6, None)" ]]'
+ask 101 on 1000
+ask 103 on 2000
+PREVIEW_AUTO_START=review run sync
+check "asked on the panel: 101 and the old 103 start" '[[ $(wants) == "[(101, '"'"'up'"'"', '"'"'on'"'"'), (102, '"'"'up'"'"', '"'"'auto'"'"'), (103, '"'"'up'"'"', '"'"'on'"'"')]" ]]'
+check "the ask is no unknown setting" '! grep -q "ignored" "$work/out"'
+pulls 101:5 102:6:::à-valider 103:20000 104:1 105:2:::à-valider
+ask 104 on 3000
+: >"$state/calls"
+PREVIEW_AUTO_START=review run sync
+check "a fourth asked goes past three; 102 stays; 105 waits for a place" '[[ $(wants) == "[(101, '"'"'up'"'"', '"'"'on'"'"'), (102, '"'"'up'"'"', '"'"'auto'"'"'), (103, '"'"'up'"'"', '"'"'on'"'"'), (104, '"'"'up'"'"', '"'"'on'"'"'), (105, '"'"'queued'"'"', '"'"'auto'"'"')]" ]] && ! grep -q down "$state/calls"'
+ask 102 off 4000
+PREVIEW_AUTO_START=review run sync
+check "stopped on the panel: 102 goes and stays off, its volume too" '[[ $(index "[(p[\"state\"], p[\"want\"]) for p in d[\"previews\"] if p[\"number\"] == 102]") == "[('"'"'idle'"'"', '"'"'off'"'"')]" && ! -e $srv/capi/pr-102 ]] && grep -qx "capi-pr-102 down" "$state/calls"'
+check "still three asked running: 105 keeps waiting" '[[ $(index "[p[\"state\"] for p in d[\"previews\"] if p[\"number\"] == 105]") == "['"'"'queued'"'"']" ]]'
+ask 104 off 5000
+PREVIEW_AUTO_START=review run sync
+check "a place freed: 105 starts by itself" '[[ $(index "[p[\"state\"] for p in d[\"previews\"] if p[\"number\"] == 105]") == "['"'"'up'"'"']" && ! -e $srv/capi/pr-104 ]]'
+pulls 101:5 103:20000 105:2:::à-valider 106:1 107:1
+ask 106 on 6000
+ask 107 on 7000
+MAX_RUNNING=4 PREVIEW_AUTO_START=review run sync
+check "the ceiling: the asked ones first, what started by itself gives its place" '[[ $(wants) == "[(101, '"'"'up'"'"', '"'"'on'"'"'), (103, '"'"'up'"'"', '"'"'on'"'"'), (105, '"'"'queued'"'"', '"'"'auto'"'"'), (106, '"'"'up'"'"', '"'"'on'"'"'), (107, '"'"'up'"'"', '"'"'on'"'"')]" ]]'
+check "index: the oldest ask is the next to give its place" '[[ $(index "d[\"slots\"][\"last\"]") == "{'"'"'project'"'"': '"'"'capi'"'"', '"'"'number'"'"': 101}" ]]'
+echo '{"preview": {"want": "on", "at": "soon"}}' >"$srv/requests/capi-pr-105.json"
+ask 107 maybe 8000
+MAX_RUNNING=4 PREVIEW_AUTO_START=review run sync
+check "an ask that is not on or off with its time asks nothing" '[[ $(index "[(p[\"number\"], p[\"want\"]) for p in d[\"previews\"] if p[\"number\"] in (105, 107)]") == "[(105, '"'"'auto'"'"'), (107, '"'"''"'"')]" && ! -e $srv/capi/pr-107 ]]'
 
 echo "# images no preview runs are removed from the host"
 reset
