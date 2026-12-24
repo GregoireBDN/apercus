@@ -56,7 +56,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 - Marge de page et de carte : `space-4`. Entre deux cartes et entre les blocs d'une carte : `space-3`. Entre deux boutons : `space-2`.
 - Tout ce qui se touche fait au moins `tap` (44 px). Un bouton fait `control` (48 px).
 - La page tient sans défilement de côté jusqu'à 320 px.
-- À partir de 880 px, les apps passent dans une colonne de 248 px à gauche et la liste prend tout le reste.
+- À partir de 880 px, la page devient un cadre fixe : l'en-tête en haut sur toute la largeur, les apps dans une colonne de 288 px à gauche sous leur titre « Apps », tous deux sur `surface` et bordés d'un filet `edge` ; la liste à droite, sur `ground`. La page elle-même ne défile pas : la colonne des apps et la liste défilent chacune pour soi. Sur un téléphone, c'est la page qui défile.
 
 ## Icônes
 

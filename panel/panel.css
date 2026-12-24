@@ -811,23 +811,63 @@ form.confirm {
   background: var(--ground);
 }
 
-/* ---- Grand écran : les apps passent à gauche -------------------------- */
+/* ---- Grand écran : un cadre fixe, seule la liste défile ---------------
+   L'en-tête en haut sur toute la largeur, les apps dans leur colonne à
+   gauche, tous deux sur `surface` et bordés d'un filet ; la liste à droite,
+   sur `ground`. La page ne défile pas : la colonne et la liste, chacune
+   pour soi. */
 @media (min-width: 880px) {
   .shell:not(.page) {
-    grid-template-columns: 248px minmax(0, 1fr);
-    column-gap: var(--space-6);
-    align-items: start;
+    max-width: none;
+    height: 100dvh;
+    padding: 0;
+    gap: 0;
+    grid-template-columns: 288px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
   }
   .shell:not(.page) .top {
     grid-column: 1 / -1;
+    min-height: 60px;
+    padding: 0 max(var(--space-5), env(safe-area-inset-right)) 0
+      max(var(--space-5), env(safe-area-inset-left));
+    background: var(--surface);
+    box-shadow: inset 0 -1px 0 var(--edge);
   }
   .apps {
-    position: sticky;
-    top: var(--space-4);
     flex-direction: column;
     margin: 0;
-    padding: 0;
-    overflow: visible;
+    padding: var(--space-4) var(--space-3) var(--space-5)
+      max(var(--space-3), env(safe-area-inset-left));
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    background: var(--surface);
+    box-shadow: inset -1px 0 0 var(--edge);
+  }
+  .apps::before {
+    content: 'Apps';
+    padding: 0 var(--space-2) var(--space-1);
+    font: 600 12px/16px var(--font-sans);
+    font-stretch: 112%;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .shell:not(.page) .list {
+    align-content: start;
+    grid-auto-rows: max-content;
+    padding: var(--space-5) max(var(--space-5), env(safe-area-inset-right))
+      var(--space-6) var(--space-5);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+  .shell:not(.page) .list > * {
+    width: 100%;
+    max-width: var(--wide);
+  }
+  .app-tab .logo.letter {
+    background: var(--fill);
   }
   .app-tab {
     min-height: 60px;

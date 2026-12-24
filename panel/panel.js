@@ -87,7 +87,9 @@ function open(tab) {
   const list = document.querySelector('.list')
   list.setAttribute('aria-busy', 'true')
   list.replaceChildren(...Array.from({ length: Math.min(count, 6) }, outline))
+  // The page on a phone, the list in its own frame on a wide screen.
   scrollTo(0, 0)
+  list.scrollTo(0, 0)
 }
 
 // A link to a page of the panel: shown here, the address follows.
