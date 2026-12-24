@@ -310,7 +310,7 @@ test('the page has its own home-screen icon and manifest', async () => {
   const html = await (await fetch(base + '/app/capi')).text()
   assert.match(
     html,
-    /<link rel="apple-touch-icon" href="\/apple-touch-icon.png">/,
+    /<link rel="apple-touch-icon" href="\/apple-touch-icon\.png\?v=[0-9a-f]{8}">/,
   )
   assert.match(html, /<link rel="manifest" href="\/manifest.webmanifest">/)
   assert.match(html, /apple-mobile-web-app-title" content="Aperçus"/)
@@ -332,7 +332,12 @@ test('the page has its own home-screen icon and manifest', async () => {
   const manifest = await res.json()
   assert.equal(manifest.name, 'Aperçus')
   assert.equal(manifest.display, 'standalone')
-  assert.equal(manifest.icons[0].src, '/apple-touch-icon.png')
+  // The address changes with the drawing, so no browser keeps an old icon.
+  assert.match(
+    manifest.icons[0].src,
+    /^\/apple-touch-icon\.png\?v=[0-9a-f]{8}$/,
+  )
+  assert.equal((await fetch(base + manifest.icons[0].src)).status, 200)
 })
 
 const page = async (path = '/app/capi') => (await fetch(base + path)).text()
