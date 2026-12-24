@@ -358,7 +358,7 @@ check "index shows the applied settings" '[[ $(index "[(p[\"look\"], p[\"autoSig
 : >"$state/calls"
 run apply
 check "same settings again: no call" '[[ -z "$(calls)" ]]'
-check "index: the looks offered, in order, with their labels" '[[ $(index "[(l[\"value\"], l[\"label\"]) for l in d[\"projects\"][0][\"looks\"]]") == "[('"'"'local'"'"', '"'"'💻 Dév'"'"')]" ]]'
+check "index: the looks offered, in order, with their labels" '[[ $(index "[(l[\"value\"], l[\"label\"]) for l in d[\"projects\"][0][\"looks\"]]") == "[('"'"'local'"'"', '"'"'Dév'"'"')]" ]]'
 echo '{"look": "local"}' >"$srv/requests/capi-pr-72.json"
 run apply
 check "the local look (Dév) is allowed" 'grep -qx PREVIEW_APP_ENVIRONMENT=local "$srv/capi/pr-72/.env"'

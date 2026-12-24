@@ -33,6 +33,7 @@ services:
     volumes:
       - ./server.mjs:/app/server.mjs:ro
       - ./panel.css:/app/panel.css:ro
+      - ./fonts:/app/fonts:ro
       - ${APERCUS_ROOT:-/srv/apercus}/public:/data/public:ro
       - ${APERCUS_ROOT:-/srv/apercus}/requests:/data/requests
     # The previews' network, not production's `proxy`: only Caddy and the

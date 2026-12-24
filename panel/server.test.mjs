@@ -85,7 +85,7 @@ const {
   nextRequest,
   outLink,
   isTailnet,
-  stateBadge,
+  stateTag,
   inTransition,
   testSteps,
   nextCheck,
@@ -128,9 +128,18 @@ test('the page lists every preview, visual first, titles escaped, no script', as
   assert.match(html, /#12/)
   assert.match(html, /#13</)
   assert.ok(html.indexOf('id="capi-pr-12"') < html.indexOf('id="capi-pr-13"'))
-  // A way back to the menu of the apps, no filter.
-  assert.match(html, /<a class="back" href="\/" aria-label="Toutes les apps">/)
-  assert.doesNotMatch(html, /class="filter"/)
+  // Those waiting for the owner come first, under their own title.
+  assert.ok(html.indexOf('id="capi-pr-14"') < html.indexOf('id="capi-pr-12"'))
+  assert.ok(html.indexOf('À valider</h2>') < html.indexOf('Prêtes</h2>'))
+  // The apps are tabs, on every page: this one is the current.
+  assert.match(
+    html,
+    /<a class="app-tab" href="\/app\/capi" aria-current="page">/,
+  )
+  assert.match(html, /<a class="app-tab" href="\/">/)
+  assert.doesNotMatch(html, /class="back"/)
+  // Icons are drawn: no emoji anywhere.
+  assert.doesNotMatch(html, /\p{Extended_Pictographic}/u)
   assert.match(html, /Verre &lt;script&gt;/)
   assert.match(html, /<p class="summary">Une phrase &lt;b&gt;en français/)
   assert.doesNotMatch(html, /<script/)
@@ -145,17 +154,34 @@ test('a setting from the page is written as a request', async () => {
   await post('/pr/capi/12', 'reset=confirm')
   assert.match((await request(12)).reset, /^[0-9a-f]{12}$/)
   // Back to the card, its settings still open.
-  assert.equal(res.headers.get('location'), '/app/capi#capi-pr-12')
-  // The settings row: 🔑 off now (asked), ↺ asks to confirm.
-  const html = cardOf(await (await fetch(base + '/app/capi')).text(), 12)
+  assert.equal(
+    res.headers.get('location'),
+    '/app/capi?reglages=capi-pr-12#capi-pr-12',
+  )
+  // Folded: one line that opens them. Open: the sign-in off now (asked),
+  // fresh data asks to confirm.
+  const closed = cardOf(await page('/app/capi'), 12)
+  assert.match(
+    closed,
+    /<a class="settings-line" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false">/,
+  )
+  assert.doesNotMatch(closed, /name="autoSignIn"/)
+  const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
   assert.match(
     html,
-    /name="autoSignIn" value="on" class="round" aria-pressed="false"/,
+    /name="autoSignIn" value="on" class="switch" aria-pressed="false"/,
   )
   assert.match(
     html,
-    /<a class="round" href="\/app\/capi\?reset=capi-pr-12#capi-pr-12"/,
+    /<a class="btn small" href="\/app\/capi\?reset=capi-pr-12#capi-pr-12"/,
   )
+  // The confirmation takes the row's place, the settings stay open.
+  const asked = cardOf(await page('/app/capi?reset=capi-pr-12'), 12)
+  assert.match(
+    asked,
+    /<button name="reset" value="confirm" class="btn danger">/,
+  )
+  assert.match(asked, /name="autoSignIn"/)
 })
 
 test('on an iPhone, a preview opens in Safari itself, not an in-app view', async () => {
@@ -190,7 +216,7 @@ test('on an iPhone, a preview opens in Safari itself, not an in-app view', async
   )
 })
 
-test('one look only: its pill, no switch', async () => {
+test('one look only: its name, no choice', async () => {
   await writeFile(
     join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
     JSON.stringify({
@@ -200,18 +226,17 @@ test('one look only: its pill, no switch', async () => {
         {
           name: 'capi',
           label: 'Capi',
-          looks: [{ value: 'local', label: '💻 Dév' }],
+          looks: [{ value: 'local', label: 'Dév' }],
         },
       ],
     }),
   )
   try {
-    const html = cardOf(await (await fetch(base + '/app/capi')).text(), 12)
+    const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
     assert.doesNotMatch(html, /name="look"/)
-    assert.match(
-      html,
-      /<span class="round look look-local" title="Apparence">💻 Dév</,
-    )
+    assert.match(html, /<span>Apparence<\/span><span class="set-value">Dév</)
+    // Folded, the line says it.
+    assert.match(cardOf(await page('/app/capi'), 12), /Réglages · <b>Dév<\/b>/)
   } finally {
     await writeIndex()
   }
@@ -220,7 +245,7 @@ test('one look only: its pill, no switch', async () => {
 test('the looks come from the index; an unknown one is refused', async () => {
   const looks = [
     { value: 'staging', label: 'Staging' },
-    { value: 'local', label: '💻 Dév' },
+    { value: 'local', label: 'Dév' },
     { value: 'Bad Value', label: 'x' },
     { value: 'production', label: '<b>Prod</b>' },
   ]
@@ -233,12 +258,10 @@ test('the looks come from the index; an unknown one is refused', async () => {
     }),
   )
   try {
-    const html = cardOf(await (await fetch(base + '/app/capi')).text(), 12)
-    // Its look (production, asked before) switches to the next one.
-    assert.match(
-      html,
-      /name="look" value="staging" class="round look look-production"/,
-    )
+    const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
+    // One button per look; its own (production, asked before) is pressed.
+    assert.match(html, /name="look" value="production" aria-pressed="true"/)
+    assert.match(html, /name="look" value="staging" aria-pressed="false"/)
     assert.match(html, /&lt;b&gt;Prod/)
     assert.doesNotMatch(html, /Bad Value/)
     assert.equal((await post('/pr/capi/12', 'look=local')).status, 303)
@@ -348,27 +371,27 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
   const html = await page('/app/capi')
   assert.match(
     cardOf(html, 14),
-    /href="\/app\/capi\?merge=capi-pr-14#capi-pr-14">✓ Fusionner/,
+    /class="btn merge" href="\/app\/capi\?merge=capi-pr-14#capi-pr-14"><svg[^>]*>.*?<\/svg>Fusionner/,
   )
-  assert.ok(cardOf(html, 14).includes(`href="${THREAD}">✎ Corriger`))
+  assert.match(cardOf(html, 14), /s-review.*À valider/)
+  assert.ok(cardOf(html, 14).includes(`<a class="btn" href="${THREAD}">`))
   // No tested commit yet (a new one is building): Fusionner greyed out; a link
   // that is not a Claude thread is never shown, the pull request is.
   assert.doesNotMatch(cardOf(html, 15), /merge=capi-pr-15/)
   assert.match(
     cardOf(html, 15),
-    /<span class="btn ok off" aria-disabled="true">↻ Nouvelle version/,
+    /<span class="btn off" aria-disabled="true">Nouvelle version/,
   )
   assert.match(
     cardOf(html, 15),
-    /href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15">✎ Corriger/,
+    /<a class="btn" href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15"><svg[^>]*>.*?<\/svg>Corriger/,
   )
   assert.doesNotMatch(html, /evil\.example/)
-  // Not waiting for the owner: both buttons still there, Fusionner greyed.
-  assert.match(
-    cardOf(html, 13),
-    /<span class="btn ok off" aria-disabled="true">✓ Fusionner/,
-  )
-  assert.match(cardOf(html, 13), /✎ Corriger/)
+  // Not waiting for the owner: no Fusionner, the card says why; Corriger stays.
+  assert.doesNotMatch(cardOf(html, 13), /Fusionner/)
+  assert.match(cardOf(html, 13), /<span class="why">Pas encore à valider</)
+  assert.match(cardOf(html, 13), /s-ready.*Prête/)
+  assert.match(cardOf(html, 13), /Corriger/)
   assert.doesNotMatch(cardOf(html, 13), /merge=capi-pr-13/)
 })
 
@@ -377,7 +400,8 @@ test('Fusionner confirms the tested commit first', async () => {
   assert.match(
     html,
     new RegExp(
-      `<button name="merge" value="${SHA14}" class="btn ok"><span>✓ <code>aaaaaaa</code>`,
+      `Fusionner la version testée <code>aaaaaaa</code> \\?.*<button name="merge" value="${SHA14}" class="btn merge">`,
+      's',
     ),
   )
 })
@@ -400,7 +424,10 @@ test('a merge is written with the tested commit and the tailnet address from the
   const html = await page('/app/capi')
   assert.match(html, /http-equiv="refresh"/)
   assert.doesNotMatch(cardOf(html, 14), /merge=capi-pr-14/)
-  assert.match(cardOf(html, 14), /… Envoi/)
+  assert.match(
+    cardOf(html, 14),
+    /<span class="btn off" aria-disabled="true">Envoi</,
+  )
 })
 
 test('the client address: last X-Forwarded-For entry, tailnet only, from the proxy only', async () => {
@@ -452,9 +479,12 @@ test('a merge only for the tested commit of a pull request waiting for review', 
   })
   try {
     assert.equal((await post('/pr/capi/14', `merge=${SHA14}`)).status, 409)
-    assert.match(await page('/app/capi'), /🔑 Jeton expiré/)
+    assert.match(
+      await page('/app/capi'),
+      /class="notice".*Jeton GitHub expiré : la fusion est coupée\./,
+    )
     assert.doesNotMatch(cardOf(await page('/app/capi'), 14), /merge=capi-pr-14/)
-    assert.match(cardOf(await page('/app/capi'), 14), /btn ok off/)
+    assert.match(cardOf(await page('/app/capi'), 14), /class="btn off"/)
   } finally {
     await writeIndex()
   }
@@ -480,40 +510,44 @@ test("preview.sh's answer shows on the card; the token's expiry a month ahead", 
     const html = await page('/app/capi')
     assert.match(
       cardOf(html, 14),
-      /✓ Fusionner<\/a>.*<p class="merge-note"><span class="pill warn">↻ Nouvelle version/s,
+      /Fusionner<\/a>.*<p class="note merge-note">.*Nouvelle version/s,
     )
-    assert.match(html, /🔑 Jeton · 20 déc\./)
+    assert.match(html, /Le jeton GitHub expire le 20 déc\./)
   } finally {
     await writeIndex()
   }
 })
 
-test('each state has its pill; only a ready preview can be opened', async () => {
+test('each state has its tag; only a ready preview can be opened', async () => {
   const now = Date.parse('2026-11-29T08:02:30Z')
   assert.match(
-    stateBadge(
+    stateTag(
       preview(1, { state: 'building', since: '2026-11-29T08:00:00Z' }),
       now,
     ),
-    /badge wait busy.*Images en construction · ~4 min/,
+    /s-wait.*Construction · ~4 min/,
   )
   assert.match(
-    stateBadge(
+    stateTag(
       preview(1, { state: 'building', since: '2026-11-29T07:00:00Z' }),
       now,
     ),
     /~1 min/,
   )
   assert.match(
-    stateBadge(preview(1, { state: 'removing' })),
-    /badge gone busy.*Suppression/,
+    stateTag(preview(1, { state: 'removing' })),
+    /s-gone.*Suppression/,
   )
-  assert.match(stateBadge(preview(1, { state: 'build-failed' })), /badge bad/)
   assert.match(
-    stateBadge(preview(1, { updating: true })),
-    /badge ok busy.*nouvelle version/,
+    stateTag(preview(1, { state: 'build-failed' })),
+    /s-bad.*Échec des images/,
   )
-  assert.match(stateBadge(preview(1)), /badge ok.*Prêt/)
+  assert.match(
+    stateTag(preview(1, { updating: true })),
+    /s-wait.*Prête · nouvelle version/,
+  )
+  assert.match(stateTag(preview(1)), /s-ready.*Prête/)
+  assert.match(stateTag(preview(1, { review: true })), /s-review.*À valider/)
   assert.ok(inTransition(preview(1, { state: 'starting' })))
   assert.ok(!inTransition(preview(1)))
 
@@ -530,6 +564,11 @@ test('each state has its pill; only a ready preview can be opened', async () => 
   const html = await (await fetch(base + '/app/capi')).text()
   assert.match(html, /http-equiv="refresh" content="15"/)
   assert.match(html, /class="card gone" id="capi-pr-21"/)
+  // While images build: minutes gone, out of six.
+  assert.match(
+    html.split('id="capi-pr-20"')[1].split('</article>')[0],
+    /class="meter" role="img" aria-label="0 minute sur 6"/,
+  )
   const opens = [
     ...html.matchAll(/href="https:\/\/capi-pr-(\d+)[^"]*">Ouvrir/g),
   ].map((m) => m[1])
@@ -539,7 +578,10 @@ test('each state has its pill; only a ready preview can be opened', async () => 
 
 test('a card with test steps links to its test page; one without does not', async () => {
   const html = await (await fetch(base + '/app/capi')).text()
-  assert.match(html, /href="\/tester\/capi\/14"[^>]*>🧪 Tester · 2</)
+  assert.match(
+    html,
+    /href="\/tester\/capi\/14"[^>]*><svg[^>]*>.*?<\/svg>Tester <span class="n">2</,
+  )
   assert.doesNotMatch(html, /href="\/tester\/capi\/12"/)
 })
 
@@ -549,7 +591,10 @@ test('the test page: numbered steps, expected result apart, path on the preview,
   assert.equal(res.status, 200)
   assert.match(res.headers.get('content-security-policy'), /default-src 'none'/)
   assert.match(html, /<p class="step-do">Comptes › touche un compte<\/p>/)
-  assert.match(html, /<p class="step-see">✓ la liste tient<\/p>/)
+  assert.match(
+    html,
+    /<p class="step-see"><svg[^>]*>.*?<\/svg><span>la liste tient<\/span><\/p>/,
+  )
   assert.match(html, /href="https:\/\/capi-pr-14\.gbodin\.cloud\/comptes"/)
   assert.match(html, /Budget &lt;b&gt;gras&lt;\/b&gt;/)
   assert.doesNotMatch(html, /javascript:/)
@@ -560,7 +605,7 @@ test('the test page: numbered steps, expected result apart, path on the preview,
 
 test('the test page of a preview without steps or unknown', async () => {
   const html = await (await fetch(base + '/tester/capi/12')).text()
-  assert.match(html, /Pas d'étapes/)
+  assert.match(html, /Pas d&#39;étapes/)
   assert.doesNotMatch(html, /Fusionner/)
   assert.equal((await fetch(base + '/tester/capi/99')).status, 404)
   assert.equal((await fetch(base + '/tester/capi/..%2Fx')).status, 404)
@@ -604,7 +649,7 @@ test('nextCheck: seconds left, a sync on, late, or nothing to say', () => {
 test('next.css: the countdown length, numbers only', async () => {
   assert.equal(
     nextStyle(new URLSearchParams('s=23&of=35')),
-    '.next-bar{--from:34.3%;--for:23s}\n',
+    '.sync-track{--from:34.3%;--for:23s}\n',
   )
   for (const query of ['s=0&of=35', 's=40&of=35', 's=1;}&of=35', 'of=35', ''])
     assert.equal(nextStyle(new URLSearchParams(query)), '')
@@ -630,7 +675,7 @@ test('the page shows the next check and refreshes just after it', async () => {
   try {
     let html = await (await fetch(base + '/app/capi')).text()
     const left = Number(
-      /class="next-bar" role="img" aria-label="Prochaine vérification dans (\d+) s"/.exec(
+      /class="sync" role="img" aria-label="Prochaine vérification dans (\d+) s"/.exec(
         html,
       )?.[1],
     )
@@ -654,8 +699,11 @@ test('the page shows the next check and refreshes just after it', async () => {
       }),
     )
     html = await (await fetch(base + '/app/capi')).text()
-    assert.match(html, /class="next-bar late"/)
-    assert.match(html, /class="late-note"[^>]*>⏱ \d+ min</)
+    assert.match(html, /class="sync late"/)
+    assert.match(
+      html,
+      /class="notice late-note">.*La liste n&#39;a pas été vérifiée depuis \d+ min\./,
+    )
     assert.match(html, /aria-label="Dernière vérification il y a \d+ min"/)
     assert.doesNotMatch(html, /next\.css/)
     assert.match(html, /<meta http-equiv="refresh" content="60">/)
@@ -665,11 +713,11 @@ test('the page shows the next check and refreshes just after it', async () => {
   // An index without checkedAt (an older preview.sh): no line, as before.
   assert.doesNotMatch(
     await (await fetch(base + '/app/capi')).text(),
-    /class="next-bar/,
+    /class="sync/,
   )
 })
 
-test('the menu: one row per project, its logo or its letter, what waits there', async () => {
+test('the apps: one tab per project, its logo or its letter, what waits there', async () => {
   await mkdir(join(process.env.PANEL_PUBLIC_DIR, 'logos'), { recursive: true })
   const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>'
   await writeFile(join(process.env.PANEL_PUBLIC_DIR, 'logos/capi.svg'), svg)
@@ -695,13 +743,21 @@ test('the menu: one row per project, its logo or its letter, what waits there', 
       html,
       /href="\/app\/capi">\s*<img class="logo" src="\/logos\/capi\.svg"/,
     )
-    assert.match(html, /4 prêts · 1 en préparation · 1 en échec/)
-    assert.match(html, /1 à valider/)
+    assert.match(html, /2 à valider · 2 prêts · 1 en préparation · 1 en échec/)
+    // Its count: those waiting for the owner, in yellow; else all of them.
+    assert.match(html, /<span class="count attn" aria-label="2 à valider">2</)
+    assert.match(html, /<span class="count" aria-label="aucun aperçu">0</)
+    // « Tout » is the page itself: every card, each with its app's logo.
+    assert.match(html, /<a class="app-tab" href="\/" aria-current="page">/)
+    assert.match(
+      cardOf(html, 12),
+      /<a class="meta" [^>]*><img class="logo" src="\/logos\/capi\.svg"[^>]*>#12</,
+    )
     // No valid logo: its letter. Nothing to show: still in the menu.
     assert.match(html, /<span class="logo letter" aria-hidden="true">T</)
     assert.match(html, /Temply &lt;b&gt;/)
     assert.match(html, /Aucun aperçu/)
-    assert.doesNotMatch(html, /Bad|etc\/x|class="card"|class="back"|<script/)
+    assert.doesNotMatch(html, /Bad|etc\/x|class="back"|<script/)
 
     const image = await fetch(base + '/logos/capi.svg')
     assert.equal(image.headers.get('content-type'), 'image/svg+xml')
@@ -717,13 +773,13 @@ test('the menu: one row per project, its logo or its letter, what waits there', 
       '/app/..%2Fx',
     ])
       assert.equal((await fetch(base + path)).status, 404)
-    assert.match(await page('/app/temply'), /Aucun aperçu pour le moment/)
+    assert.match(await page('/app/temply'), /Aucun aperçu pour Temply/)
   } finally {
     await writeIndex()
   }
 })
 
-test('two projects: a page each, a way back, the same number never mixed up', async () => {
+test('two projects: a page each and both on « Tout », the same number never mixed up', async () => {
   const other = preview(12, {
     project: 'temply',
     label: 'Temply #12',
@@ -738,13 +794,19 @@ test('two projects: a page each, a way back, the same number never mixed up', as
     assert.doesNotMatch(temply, /capi-pr-/)
     assert.match(
       temply,
-      /<a class="back" href="\/" aria-label="Toutes les apps">/,
+      /<a class="app-tab" href="\/app\/temply" aria-current="page">/,
     )
+    const all = await page('/')
+    assert.match(all, /id="capi-pr-12"/)
+    assert.match(all, /id="temply-pr-12"/)
     assert.match(temply, /href="https:\/\/temply-pr-12\.gbodin\.cloud">Ouvrir/)
 
     const before = await request(12)
     const res = await post('/pr/temply/12', 'autoSignIn=off')
-    assert.equal(res.headers.get('location'), '/app/temply#temply-pr-12')
+    assert.equal(
+      res.headers.get('location'),
+      '/app/temply?reglages=temply-pr-12#temply-pr-12',
+    )
     assert.deepEqual(await request(12, 'temply'), { autoSignIn: false })
     assert.deepEqual(await request(12), before)
 
@@ -759,4 +821,28 @@ test('two projects: a page each, a way back, the same number never mixed up', as
   } finally {
     await writeIndex()
   }
+})
+
+test('the fonts come from the panel itself, nothing else from its folder', async () => {
+  const res = await fetch(base + '/fonts/Archivo-Variable.woff2')
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('content-type'), 'font/woff2')
+  assert.match(res.headers.get('content-security-policy'), /font-src 'self'/)
+  assert.equal(
+    Buffer.from(await res.arrayBuffer())
+      .subarray(0, 4)
+      .toString(),
+    'wOF2',
+  )
+  for (const path of [
+    '/fonts/README.md',
+    '/fonts/..%2Fserver.mjs',
+    '/fonts/other.woff2',
+  ])
+    assert.equal((await fetch(base + path)).status, 404)
+  // Every font the stylesheet names is one the panel serves.
+  const css = await (await fetch(base + '/panel.css')).text()
+  const fonts = [...css.matchAll(/url\('(\/fonts\/[^']+)'\)/g)].map((m) => m[1])
+  assert.equal(fonts.length, 3)
+  for (const font of fonts) assert.equal((await fetch(base + font)).status, 200)
 })
