@@ -99,7 +99,8 @@ Une carte qu'on ne peut pas ouvrir s'arrête à l'étape 2, avec sa jauge ou ses
 
 ## Ce que le panneau impose
 
-- Aucun script dans la page : des liens et des formulaires. Un état ouvert (réglages, confirmation) est dans l'adresse (`?reglages=`, `?merge=`, `?reset=`), parce que la page se recharge seule à chaque vérification.
+- Des liens et des formulaires : tout marche sans script. Un état ouvert (réglages, confirmation) est dans l'adresse (`?reglages=`, `?merge=`, `?reset=`).
+- Un seul script, `panel/panel.js`, servi par le panneau : il écoute le flux `/events` et remplace sur place ce qui a changé, sans recharger la page. Aucun script écrit dans la page, aucun venu d'ailleurs. Sans lui, la page se recharge seule à chaque vérification.
 - Aucun style en ligne (`style=""`) : la politique de sécurité du panneau le refuse. Toute variation est une classe (`.meter i.on`, `.s-wait`).
 - Polices et images servies par le panneau lui-même, rien d'un autre site.
 - Anneau de focus : 3 px en `link`, décalé de 2 px, sur tout ce qui se touche.

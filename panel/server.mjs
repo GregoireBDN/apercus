@@ -6,8 +6,13 @@
 // previews. One card each, named in the owner's words (the pull request
 // body's « Aperçu » section): its state, « Ouvrir » and « Tester », merge or
 // fix, and its settings folded into one line (its look, the demo sign-in and
-// fresh demo data). Plain HTML forms, no script in the page: what is open
-// (settings, a confirmation) is in the address.
+// fresh demo data). Plain HTML forms: what is open (settings, a
+// confirmation) is in the address.
+//
+// Up to date at once: the page's only script (panel.js, served from here)
+// listens to /events, a stream that says when the index or a request file
+// changed, then asks for the page again and replaces only what differs.
+// Without the script the page reloads itself after each check (<noscript>).
 //
 // It holds no power of its own on purpose: it reads the index the engine
 // writes (/data/public/index.json) and writes what the owner asks to
@@ -35,7 +40,7 @@
 // panel/compose.yml.
 import { createHash, randomBytes } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
-import { readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { BlockList, isIPv6 } from 'node:net'
 import { join } from 'node:path'
@@ -44,6 +49,9 @@ const PUBLIC_DIR = process.env.PANEL_PUBLIC_DIR ?? '/data/public'
 const REQUESTS_DIR = process.env.PANEL_REQUESTS_DIR ?? '/data/requests'
 const CSS_FILE =
   process.env.PANEL_CSS_FILE ?? new URL('./panel.css', import.meta.url).pathname
+const SCRIPT_FILE =
+  process.env.PANEL_SCRIPT_FILE ??
+  new URL('./panel.js', import.meta.url).pathname
 const FONTS_DIR =
   process.env.PANEL_FONTS_DIR ?? new URL('./fonts', import.meta.url).pathname
 const ORIGIN = process.env.PANEL_ORIGIN ?? 'https://apercus.gbodin.cloud'
@@ -63,7 +71,7 @@ const APP_NAME = process.env.PANEL_APP_NAME ?? 'Aperçus'
 
 const SECURITY_HEADERS = {
   'Content-Security-Policy':
-    "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
@@ -864,8 +872,8 @@ const GROUPS = [
   ['En cours de suppression', (p) => p.state === 'removing'],
 ]
 
-/** One page of the panel: the top bar, the apps, then the list. It refreshes
- * itself after the next check. */
+/** One page of the panel: the top bar, the apps, then the list. Its script
+ * keeps it up to date; without it, it reloads itself after the next check. */
 function layout({ title, index, refresh, tabs, body }) {
   const next = nextCheck(index)
   const after = Math.min(refresh, refreshAfter(next) ?? Infinity)
@@ -875,10 +883,11 @@ function layout({ title, index, refresh, tabs, body }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-${Number.isFinite(after) ? `<meta http-equiv="refresh" content="${after}">` : ''}
+${Number.isFinite(after) ? `<noscript><meta http-equiv="refresh" content="${after}"></noscript>` : ''}
 <title>${escape(title)}</title>
 ${HEAD_ICONS}
 <link rel="stylesheet" href="/panel.css">
+<script src="/panel.js" defer></script>
 ${next?.state === 'soon' ? `<link rel="stylesheet" href="/next.css?s=${next.seconds}&amp;of=${next.of}">` : ''}
 </head>
 <body>
@@ -1002,6 +1011,66 @@ const MANIFEST = JSON.stringify({
   icons: [{ src: ICON_URL, sizes: '180x180', type: 'image/png' }],
 })
 
+// /events: a stream (server-sent events) that says « change » when the index
+// or a request file changed, so every open page updates at once. The files
+// are looked at once a second, and only while a page listens. Nothing of
+// their content goes through it.
+const MAX_LISTENERS = 32
+const listeners = new Set()
+let watch = null
+let seen = null
+let beats = 0
+
+/** What changes when the engine writes the index or the panel a request. */
+async function stamp() {
+  const times = await Promise.all(
+    [join(PUBLIC_DIR, 'index.json'), REQUESTS_DIR].map((path) =>
+      stat(path).then(
+        (s) => s.mtimeMs,
+        () => 0,
+      ),
+    ),
+  )
+  return times.join(':')
+}
+
+async function beat() {
+  const now = await stamp()
+  // A comment every 20 s keeps the proxy from closing a quiet stream.
+  const line =
+    seen !== null && now !== seen
+      ? 'event: change\ndata: 1\n\n'
+      : ++beats % 20 === 0
+        ? ': still here\n\n'
+        : ''
+  seen = now
+  if (line) for (const res of listeners) res.write(line)
+}
+
+function listen(req, res) {
+  if (listeners.size >= MAX_LISTENERS)
+    return send(res, 503, 'Service Unavailable', 'text/plain')
+  res.writeHead(200, {
+    ...SECURITY_HEADERS,
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'X-Accel-Buffering': 'no',
+  })
+  res.write('retry: 3000\n\n')
+  listeners.add(res)
+  req.on('close', () => {
+    listeners.delete(res)
+    if (!listeners.size) {
+      clearInterval(watch)
+      watch = null
+    }
+  })
+  if (!watch) {
+    seen = null
+    watch = setInterval(() => beat().catch(() => {}), 1000)
+    watch.unref()
+  }
+}
+
 async function readForm(req) {
   const chunks = []
   let size = 0
@@ -1094,6 +1163,17 @@ export async function handle(req, res) {
             'Cache-Control': 'public, max-age=86400',
           })
         : send(res, 404, 'Not found', 'text/plain')
+    }
+    if (req.method === 'GET' && url.pathname === '/events') {
+      return listen(req, res)
+    }
+    if (req.method === 'GET' && url.pathname === '/panel.js') {
+      return send(
+        res,
+        200,
+        await readFile(SCRIPT_FILE),
+        'text/javascript; charset=utf-8',
+      )
     }
     if (req.method === 'GET' && url.pathname === '/panel.css') {
       return send(res, 200, await readFile(CSS_FILE), 'text/css; charset=utf-8')

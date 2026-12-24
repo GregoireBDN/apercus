@@ -701,12 +701,12 @@ panel() {
   [[ -f $ROOT/panel.env ]] || return 0
   # A new revision of its files recreates the container: node reads them
   # once, at start.
-  revision=$(cd "$PANEL_DIR" && cat compose.yml server.mjs panel.css fonts/*.woff2 | sha256sum | cut -c1-16)
+  revision=$(cd "$PANEL_DIR" && cat compose.yml server.mjs panel.css panel.js fonts/*.woff2 | sha256sum | cut -c1-16)
   export PANEL_REVISION=$revision PREVIEW_NETWORK=$NETWORK APERCUS_ROOT=$ROOT PREVIEW_DOMAIN=$DOMAIN
   # Its only bind mounts: its own files, and the folders it serves and writes.
   if ! (cd "$PANEL_DIR" && compose_policy \
     --allow-bind "$PANEL_DIR/server.mjs" --allow-bind "$PANEL_DIR/panel.css" \
-    --allow-bind "$PANEL_DIR/fonts" \
+    --allow-bind "$PANEL_DIR/panel.js" --allow-bind "$PANEL_DIR/fonts" \
     --allow-bind "$PUBLIC_DIR" --allow-bind "$REQUESTS_DIR" -- "${args[@]}"); then
     log "panel: refused by the compose policy"
     return 1

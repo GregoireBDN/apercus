@@ -142,7 +142,14 @@ test('the page lists every preview, visual first, titles escaped, no script', as
   assert.doesNotMatch(html, /\p{Extended_Pictographic}/u)
   assert.match(html, /Verre &lt;script&gt;/)
   assert.match(html, /<p class="summary">Une phrase &lt;b&gt;en français/)
-  assert.doesNotMatch(html, /<script/)
+  // One script, the panel's own file: none written in the page.
+  assert.deepEqual(html.match(/<script[^>]*>/g), [
+    '<script src="/panel.js" defer>',
+  ])
+  assert.match(
+    res.headers.get('content-security-policy'),
+    /script-src 'self'; connect-src 'self';/,
+  )
 })
 
 test('a setting from the page is written as a request', async () => {
@@ -684,9 +691,11 @@ test('the page shows the next check and refreshes just after it', async () => {
     assert.match(html, /href="\/next\.css\?s=\d+&amp;of=35"/)
     assert.match(
       html,
-      new RegExp(`<meta http-equiv="refresh" content="${left + 2}">`),
+      new RegExp(
+        `<noscript><meta http-equiv="refresh" content="${left + 2}"></noscript>`,
+      ),
     )
-    assert.doesNotMatch(html, /style=|<script/)
+    assert.doesNotMatch(html, /style=|<script>/)
 
     await writeFile(
       join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
@@ -757,7 +766,7 @@ test('the apps: one tab per project, its logo or its letter, what waits there', 
     assert.match(html, /<span class="logo letter" aria-hidden="true">T</)
     assert.match(html, /Temply &lt;b&gt;/)
     assert.match(html, /Aucun aperçu/)
-    assert.doesNotMatch(html, /Bad|etc\/x|class="back"|<script/)
+    assert.doesNotMatch(html, /Bad|etc\/x|class="back"|<script>/)
 
     const image = await fetch(base + '/logos/capi.svg')
     assert.equal(image.headers.get('content-type'), 'image/svg+xml')
@@ -845,4 +854,50 @@ test('the fonts come from the panel itself, nothing else from its folder', async
   const fonts = [...css.matchAll(/url\('(\/fonts\/[^']+)'\)/g)].map((m) => m[1])
   assert.equal(fonts.length, 3)
   for (const font of fonts) assert.equal((await fetch(base + font)).status, 200)
+})
+
+test("the stream says when the index or a request changed; the script is the panel's own", async () => {
+  const script = await fetch(base + '/panel.js')
+  assert.equal(
+    script.headers.get('content-type'),
+    'text/javascript; charset=utf-8',
+  )
+  assert.match(await script.text(), /new EventSource\('\/events'\)/)
+  // The test page has nothing to follow: no script there.
+  assert.doesNotMatch(await page('/tester/capi/14'), /<script/)
+
+  const stop = new AbortController()
+  const res = await fetch(base + '/events', { signal: stop.signal })
+  assert.equal(res.status, 200)
+  assert.equal(
+    res.headers.get('content-type'),
+    'text/event-stream; charset=utf-8',
+  )
+  const reader = res.body.getReader()
+  const text = new TextDecoder()
+  const until = async (pattern) => {
+    let got = ''
+    while (!pattern.test(got)) {
+      const { value, done } = await reader.read()
+      if (done) break
+      got += text.decode(value)
+    }
+    return got
+  }
+  try {
+    assert.match(await until(/retry/), /^retry: 3000\n\n/)
+    // Let it look at the files once, then change the index.
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await writeIndex([preview(30)])
+    assert.match(await until(/change/), /event: change\ndata: 1\n\n/)
+    // A request written by the panel itself is a change too.
+    await post('/pr/capi/30', 'autoSignIn=off')
+    const told = await until(/change/)
+    assert.match(told, /event: change/)
+    // Nothing of the files goes through the stream.
+    assert.doesNotMatch(told, /capi|autoSignIn/)
+  } finally {
+    stop.abort()
+    await writeIndex()
+  }
 })

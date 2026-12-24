@@ -23,14 +23,14 @@ sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
 
 ## Ranger
 
-| Dossier                         | Contenu                                                                                         |
-| ------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `bin/`                          | `apercus` (le moteur), `update` et `install`                                                    |
-| `lib/`                          | ce que le moteur appelle : lecture des PR, places, liste, contrôle                              |
-| `projects/`                     | un `.conf`, un `.env` et un logo par projet                                                     |
-| `panel/`                        | le panneau : une page Node sans dépendance, sans secret, sans Docker, et ses polices (`fonts/`) |
-| `systemd/`                      | les minuteurs du serveur                                                                        |
-| `.github/workflows/preview.yml` | le workflow commun des projets                                                                  |
+| Dossier                         | Contenu                                                                                                                 |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `bin/`                          | `apercus` (le moteur), `update` et `install`                                                                            |
+| `lib/`                          | ce que le moteur appelle : lecture des PR, places, liste, contrôle                                                      |
+| `projects/`                     | un `.conf`, un `.env` et un logo par projet                                                                             |
+| `panel/`                        | le panneau : une page Node sans dépendance, sans secret, sans Docker, son script (`panel.js`) et ses polices (`fonts/`) |
+| `systemd/`                      | les minuteurs du serveur                                                                                                |
+| `.github/workflows/preview.yml` | le workflow commun des projets                                                                                          |
 
 ## Ajouter un projet
 
