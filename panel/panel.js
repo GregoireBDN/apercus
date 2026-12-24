@@ -1,36 +1,38 @@
-// The panel's only script: it keeps the page up to date without reloading it.
+// The panel's only script: the page answers at once and never reloads.
 //
-// The server tells when the list changed (/events, a stream it keeps open);
-// the script then asks for the same page again and puts in place only what
-// differs: the top bar, the apps, the cards. What did not change stays where
-// it is, so the scroll and what is open are kept. Without this script the
-// page reloads itself as before (<noscript> in its head).
+// - Up to date: the server tells when the list changed (/events, a stream it
+//   keeps open); the script asks for the page again and puts in place only
+//   what differs. What did not change stays where it is, so the scroll and
+//   what is open are kept.
+// - A tap answers at once: an app's tab shows the cards' outlines until its
+//   list comes, a button or a setting shows that it works until the answer.
+//   The links and forms are the page's own: without this script they load a
+//   page as before, which then reloads itself (<noscript> in its head).
 const here = () => location.pathname + location.search
+const isList = (path) => path === '/' || /^\/app\/[^/]+$/.test(path)
 
-let busy = false
-let again = false
+let turn = 0
+let lost = false
 
-/** Asks for the page again; one request at a time, one more if asked meanwhile. */
-async function refresh() {
-  if (busy) {
-    again = true
-    return
-  }
-  busy = true
+/** Asks for a page of the panel and shows it; a later ask wins over an
+ * earlier one still on its way. False when it could not be shown. */
+async function load(address, options) {
+  const mine = ++turn
   try {
-    const res = await fetch(here(), { cache: 'no-store' })
-    if (res.ok)
-      show(new DOMParser().parseFromString(await res.text(), 'text/html'))
+    const res = await fetch(address, { cache: 'no-store', ...options })
+    if (!res.ok) return false
+    const next = new DOMParser().parseFromString(await res.text(), 'text/html')
+    if (mine !== turn) return true
+    const url = new URL(res.url)
+    return show(next) && { address: url.pathname + url.search }
   } catch {
-    // Offline or the panel restarting: the stream reconnects and asks again.
-  } finally {
-    busy = false
-    if (again) {
-      again = false
-      refresh()
-    }
+    return false
   }
 }
+
+/** The same page again. Offline or the panel restarting: the stream
+ * reconnects and asks again, nothing to do here. */
+const refresh = () => load(here())
 
 /** One part of the page, replaced only when it differs. */
 function swap(selector, next) {
@@ -41,18 +43,18 @@ function swap(selector, next) {
   return true
 }
 
+const tellLost = () => {
+  const mark = document.querySelector('.lost')
+  if (mark) mark.hidden = !lost
+}
+
 function show(next) {
   const list = document.querySelector('.list')
   const fresh = next.querySelector('.list')
   // A page of another shape (an error, a new version): the plain way.
-  if (!list || !fresh || !swap('.apps', next)) return location.reload()
+  if (!list || !fresh || !swap('.apps', next)) return false
   document.title = next.title
-  // The countdown's length comes from a stylesheet of its own.
-  document.querySelector('link[href^="/next.css"]')?.remove()
-  const style = next.querySelector('link[href^="/next.css"]')
-  if (style) document.head.append(document.adoptNode(style))
-  swap('.top', next)
-  if (list.isEqualNode(fresh)) return
+  if (list.isEqualNode(fresh)) return true
   // Card by card: one that did not change is kept as it is.
   const old = [...list.children]
   const nodes = [...fresh.children].map((node) => {
@@ -60,20 +62,103 @@ function show(next) {
     return same < 0 ? document.adoptNode(node) : old.splice(same, 1)[0]
   })
   list.replaceChildren(...nodes)
+  return true
 }
 
-// The seconds before the next check, counted down between two changes.
-setInterval(() => {
-  const text = document.querySelector('.sync:not(.late) > span[aria-hidden]')
-  const seconds = /^(\d+) s$/.exec(text?.textContent ?? '')
-  if (seconds)
-    text.textContent = seconds[1] > 1 ? `${seconds[1] - 1} s` : 'en cours'
-}, 1000)
+/** A card's outline, shown while an app's list is on its way. */
+function outline() {
+  const card = document.createElement('article')
+  card.className = 'card skel'
+  card.setAttribute('aria-hidden', 'true')
+  for (const part of ['sk-tag', 'sk-title', 'sk-line', 'sk-btn']) {
+    const block = document.createElement('i')
+    block.className = part
+    card.append(block)
+  }
+  return card
+}
+
+/** Another app: its tab at once, outlines for its cards, then its list. */
+function open(tab) {
+  for (const other of document.querySelectorAll('.app-tab'))
+    other.removeAttribute('aria-current')
+  tab.setAttribute('aria-current', 'page')
+  const count = Number(tab.querySelector('.count')?.textContent) || 1
+  const list = document.querySelector('.list')
+  list.setAttribute('aria-busy', 'true')
+  list.replaceChildren(...Array.from({ length: Math.min(count, 6) }, outline))
+  scrollTo(0, 0)
+}
+
+// A link to a page of the panel: shown here, the address follows.
+document.addEventListener('click', async (event) => {
+  const link = event.target.closest?.('a[href]')
+  if (
+    !link ||
+    event.defaultPrevented ||
+    event.button ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    link.target ||
+    link.origin !== location.origin ||
+    !isList(link.pathname) ||
+    !document.querySelector('.list')
+  )
+    return
+  event.preventDefault()
+  const address = link.pathname + link.search
+  if (link.pathname !== location.pathname && link.matches('.app-tab'))
+    open(link)
+  else link.classList.add('loading')
+  const shown = await load(address)
+  if (!shown) return location.assign(link.href)
+  if (shown.address) history.pushState(null, '', shown.address)
+  document.querySelector('.list').removeAttribute('aria-busy')
+})
+
+// A button of a card (a setting, a merge, fresh data): it shows that it
+// works, the request goes, the card comes back as the panel now has it.
+document.addEventListener('submit', async (event) => {
+  const form = event.target
+  const button = event.submitter
+  if (form.method !== 'post' || !document.querySelector('.list')) return
+  event.preventDefault()
+  const body = new URLSearchParams(new FormData(form))
+  if (button?.name) body.set(button.name, button.value)
+  if (button) {
+    button.classList.add('loading')
+    // A switch or a choice: as asked, before the answer.
+    if (button.matches('.switch'))
+      button.setAttribute(
+        'aria-pressed',
+        String(button.getAttribute('aria-pressed') !== 'true'),
+      )
+    if (button.closest('.seg'))
+      for (const choice of button.closest('.seg').children)
+        choice.setAttribute('aria-pressed', String(choice === button))
+  }
+  const shown = await load(form.action, { method: 'POST', body })
+  // Refused, or the panel away: the plain way, which says why.
+  if (!shown) return location.reload()
+  if (shown.address) history.replaceState(null, '', shown.address)
+})
+
+addEventListener('popstate', refresh)
 
 const events = new EventSource('/events')
 // On every (re)connection too: a change may have come while it was away.
-events.addEventListener('open', refresh)
+events.addEventListener('open', () => {
+  lost = false
+  tellLost()
+  refresh()
+})
 events.addEventListener('change', refresh)
+events.addEventListener('error', () => {
+  lost = true
+  tellLost()
+})
 // Back on the page (a phone wakes up): what happened meanwhile.
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refresh()

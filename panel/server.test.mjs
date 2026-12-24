@@ -90,7 +90,6 @@ const {
   testSteps,
   nextCheck,
   refreshAfter,
-  nextStyle,
 } = await import('./server.mjs')
 let server
 let base
@@ -170,7 +169,7 @@ test('a setting from the page is written as a request', async () => {
   const closed = cardOf(await page('/app/capi'), 12)
   assert.match(
     closed,
-    /<a class="settings-line" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false">/,
+    /<a class="tool" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false">/,
   )
   assert.doesNotMatch(closed, /name="autoSignIn"/)
   const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
@@ -242,8 +241,8 @@ test('one look only: its name, no choice', async () => {
     const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
     assert.doesNotMatch(html, /name="look"/)
     assert.match(html, /<span>Apparence<\/span><span class="set-value">Dév</)
-    // Folded, the line says it.
-    assert.match(cardOf(await page('/app/capi'), 12), /Réglages · <b>Dév<\/b>/)
+    // Folded, the bar only names the settings.
+    assert.doesNotMatch(cardOf(await page('/app/capi'), 12), /set-value/)
   } finally {
     await writeIndex()
   }
@@ -381,7 +380,7 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
     /class="btn merge" href="\/app\/capi\?merge=capi-pr-14#capi-pr-14"><svg[^>]*>.*?<\/svg>Fusionner/,
   )
   assert.match(cardOf(html, 14), /s-review.*À valider/)
-  assert.ok(cardOf(html, 14).includes(`<a class="btn" href="${THREAD}">`))
+  assert.ok(cardOf(html, 14).includes(`<a class="tool" href="${THREAD}">`))
   // No tested commit yet (a new one is building): Fusionner greyed out; a link
   // that is not a Claude thread is never shown, the pull request is.
   assert.doesNotMatch(cardOf(html, 15), /merge=capi-pr-15/)
@@ -391,12 +390,12 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
   )
   assert.match(
     cardOf(html, 15),
-    /<a class="btn" href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15"><svg[^>]*>.*?<\/svg>Corriger/,
+    /<a class="tool" href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15"><svg[^>]*>.*?<\/svg>Corriger/,
   )
   assert.doesNotMatch(html, /evil\.example/)
-  // Not waiting for the owner: no Fusionner, the card says why; Corriger stays.
+  // Not waiting for the owner: no Fusionner, its state says it; Corriger stays.
   assert.doesNotMatch(cardOf(html, 13), /Fusionner/)
-  assert.match(cardOf(html, 13), /<span class="why">Pas encore à valider</)
+  assert.doesNotMatch(cardOf(html, 13), /class="btn (merge|off)"/)
   assert.match(cardOf(html, 13), /s-ready.*Prête/)
   assert.match(cardOf(html, 13), /Corriger/)
   assert.doesNotMatch(cardOf(html, 13), /merge=capi-pr-13/)
@@ -517,7 +516,7 @@ test("preview.sh's answer shows on the card; the token's expiry a month ahead", 
     const html = await page('/app/capi')
     assert.match(
       cardOf(html, 14),
-      /Fusionner<\/a>.*<p class="note merge-note">.*Nouvelle version/s,
+      /<p class="note merge-note">.*Nouvelle version.*Fusionner<\/a>/s,
     )
     assert.match(html, /Le jeton GitHub expire le 20 déc\./)
   } finally {
@@ -653,19 +652,7 @@ test('nextCheck: seconds left, a sync on, late, or nothing to say', () => {
   assert.equal(refreshAfter(null), null)
 })
 
-test('next.css: the countdown length, numbers only', async () => {
-  assert.equal(
-    nextStyle(new URLSearchParams('s=23&of=35')),
-    '.sync-track{--from:34.3%;--for:23s}\n',
-  )
-  for (const query of ['s=0&of=35', 's=40&of=35', 's=1;}&of=35', 'of=35', ''])
-    assert.equal(nextStyle(new URLSearchParams(query)), '')
-  const res = await fetch(`${base}/next.css?s=5&of=35`)
-  assert.equal(res.headers.get('content-type'), 'text/css; charset=utf-8')
-  assert.match(await res.text(), /--for:5s/)
-})
-
-test('the page shows the next check and refreshes just after it', async () => {
+test('the page says nothing of the next check, only that the list is late', async () => {
   // A preview with nothing on its way: only the next check refreshes the page.
   const quiet = [preview(90, { visual: true, labels: ['visuel'] })]
   const at = new Date(Date.now() - 10_000).toISOString().slice(0, 19) + 'Z'
@@ -681,20 +668,16 @@ test('the page shows the next check and refreshes just after it', async () => {
   )
   try {
     let html = await (await fetch(base + '/app/capi')).text()
-    const left = Number(
-      /class="sync" role="img" aria-label="Prochaine vérification dans (\d+) s"/.exec(
+    // Without its script the page reloads just after the next check.
+    const after = Number(
+      /<noscript><meta http-equiv="refresh" content="(\d+)"><\/noscript>/.exec(
         html,
       )?.[1],
     )
-    assert.ok(left >= 20 && left <= 26, String(left))
-    assert.match(html, /aria-label="Prochaine vérification dans \d+ s"/)
-    assert.match(html, /href="\/next\.css\?s=\d+&amp;of=35"/)
-    assert.match(
-      html,
-      new RegExp(
-        `<noscript><meta http-equiv="refresh" content="${left + 2}"></noscript>`,
-      ),
-    )
+    assert.ok(after >= 22 && after <= 28, String(after))
+    // No countdown: the stream keeps the page up to date.
+    assert.doesNotMatch(html, /class="sync|next\.css|Prochaine vérification/)
+    assert.match(html, /<span class="lost" role="status" hidden>/)
     assert.doesNotMatch(html, /style=|<script>/)
 
     await writeFile(
@@ -708,21 +691,19 @@ test('the page shows the next check and refreshes just after it', async () => {
       }),
     )
     html = await (await fetch(base + '/app/capi')).text()
-    assert.match(html, /class="sync late"/)
     assert.match(
       html,
       /class="notice late-note">.*La liste n&#39;a pas été vérifiée depuis \d+ min\./,
     )
-    assert.match(html, /aria-label="Dernière vérification il y a \d+ min"/)
     assert.doesNotMatch(html, /next\.css/)
     assert.match(html, /<meta http-equiv="refresh" content="60">/)
   } finally {
     await writeIndex()
   }
-  // An index without checkedAt (an older preview.sh): no line, as before.
+  // An index without checkedAt (an older preview.sh): no notice.
   assert.doesNotMatch(
     await (await fetch(base + '/app/capi')).text(),
-    /class="sync/,
+    /late-note/,
   )
 })
 
