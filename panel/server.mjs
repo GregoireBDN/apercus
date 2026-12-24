@@ -337,48 +337,44 @@ const MERGE_STATES = {
 }
 
 /**
- * The decision row of every running card: « Fusionner » and « Corriger ».
- * Fusionner is there only when the pull request waits for the owner
- * (`review`), its tested commit is known and the token works; otherwise the
- * row says why in its place (« Pas encore à valider »), or shows the merge's
- * state on a greyed button (« Envoi », « Fusion demandée », « Nouvelle
- * version »). After a refusal the button works again and the outcome shows
- * under the row.
+ * The decision of a running card, for its bar. « Fusionner » is there only
+ * when the pull request waits for the owner (`review`), its tested commit is
+ * known and the token works; a greyed button says the merge's state in its
+ * place (« Envoi », « Fusion demandée », « Nouvelle version », « Fusion
+ * coupée »), and nothing shows on a card that is not to validate. After a
+ * refusal the button works again and the outcome shows in the card. Asked to
+ * confirm, the whole bar becomes the question (`confirm`).
  */
 function review(preview, request, { confirmMerge, mergeEnabled }) {
-  if (preview.state !== 'up') return ''
-  const fix = `<a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>`
   const canMerge = preview.review && preview.sha && mergeEnabled
   if (confirmMerge && canMerge) {
     // The confirmation names the tested commit; the button says the verb.
-    return `<form method="post" action="/pr/${pathOf(preview)}" class="confirm">
+    return {
+      confirm: `<form method="post" action="/pr/${pathOf(preview)}" class="card-bar asking">
       <p>Fusionner la version testée <code>${escape(preview.sha.slice(0, 7))}</code> ?</p>
-      <div class="row"><a class="btn" href="${cardLink(preview)}">Annuler</a><button name="merge" value="${escape(preview.sha)}" class="btn merge">${ico('merge')}Fusionner</button></div>
-    </form>`
+      <a class="btn" href="${cardLink(preview)}">Annuler</a><button name="merge" value="${escape(preview.sha)}" class="btn merge">${ico('merge')}Fusionner</button>
+    </form>`,
+    }
   }
-  const off = (state) =>
-    `<span class="btn off" aria-disabled="true">${escape(MERGE_STATES[state][2])}</span>`
-  const why = (text) => `<span class="why">${escape(text)}</span>`
+  const off = (text) =>
+    `<span class="btn off" aria-disabled="true">${escape(text)}</span>`
   const last =
     preview.merge && preview.merge.id === request.merge?.id
       ? preview.merge.outcome
       : undefined
-  let slot
-  let outcome = ''
-  if (preview.review && mergePending(preview, request)) slot = off('sending')
-  else if (preview.review && (last === 'asked' || last === 'merged'))
-    slot = off(last)
-  else if (preview.review && mergeEnabled && !preview.sha)
-    slot = off('new-commit')
-  else if (canMerge) {
-    slot = `<a class="btn merge" href="${cardLink(preview, 'merge')}">${ico('merge')}Fusionner</a>`
-    const [tone, icon, text] = MERGE_STATES[last] ?? []
-    if (text) outcome = note('note merge-note', tone, icon, text)
-  } else
-    slot = why(
-      preview.review ? 'Fusion coupée : jeton GitHub' : 'Pas encore à valider',
-    )
-  return `<div class="row">${slot}${fix}</div>${outcome}`
+  if (!preview.review) return { slot: '' }
+  if (mergePending(preview, request))
+    return { slot: off(MERGE_STATES.sending[2]) }
+  if (last === 'asked' || last === 'merged')
+    return { slot: off(MERGE_STATES[last][2]) }
+  if (mergeEnabled && !preview.sha)
+    return { slot: off(MERGE_STATES['new-commit'][2]) }
+  if (!canMerge) return { slot: off('Fusion coupée') }
+  const [tone, icon, text] = MERGE_STATES[last] ?? []
+  return {
+    slot: `<a class="btn merge" href="${cardLink(preview, 'merge')}">${ico('merge')}Fusionner</a>`,
+    outcome: text ? note('note merge-note', tone, icon, text) : '',
+  }
 }
 
 function tokenNotice(token) {
@@ -404,7 +400,7 @@ function tokenNotice(token) {
 function steps(preview) {
   const count = testSteps(preview).length
   if (!count) return ''
-  return `<a class="btn" href="/tester/${pathOf(preview)}" aria-label="Comment tester, ${count} étape${count > 1 ? 's' : ''}">${ico('test')}Tester <span class="n">${count}</span></a>`
+  return `<a class="tool" href="/tester/${pathOf(preview)}" aria-label="Comment tester, ${count} étape${count > 1 ? 's' : ''}">${ico('test')}Tester <span class="n">${count}</span></a>`
 }
 
 // The looks a preview can take, from its project in the index (LOOKS): a short
@@ -593,7 +589,7 @@ function waitingCard(preview, project) {
     </div>
     ${
       failed
-        ? `<div class="card-acts"><div class="row"><a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a><a class="btn" href="${escape(preview.pullUrl)}">GitHub ${ico('open')}</a></div></div>`
+        ? `<div class="card-bar"><a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a><div class="tools"><a class="tool" href="${escape(preview.pullUrl)}">GitHub ${ico('open')}</a></div></div>`
         : ''
     }
   </article>`
@@ -629,13 +625,12 @@ function settings(preview, { action, looks, chosen, auto, confirmReset }) {
     </section>`
 }
 
-// One card per line, whatever the screen: on a wide one it lies down, what it
-// is on the left (.card-main), what to do on the right (.card-acts).
-// A card that can be opened, top to bottom in the order the owner acts: where
-// it is, what it is, look at it (open, how to test), decide (merge or fix),
-// then its settings, folded into one line that says their values. The line
-// opens them through the address (?reglages=), like a confirmation: the page
-// reloads itself at every check.
+// A card that can be opened: what it is on top (.card-main), then its bar of
+// actions (.card-bar). Two real buttons only, the ones that count: « Ouvrir »
+// and, when it is to validate, « Fusionner ». The rest are quiet links at the
+// end of the bar: how to test, fix, settings. The settings open under the bar
+// through the address (?reglages=), like a confirmation, so they also work
+// without the script.
 function card(
   preview,
   request,
@@ -650,7 +645,6 @@ function card(
   },
 ) {
   if (preview.state !== 'up') return waitingCard(preview, project)
-  const key = keyOf(preview)
   // A look asked before that is no longer offered: the running one.
   const look = looks.some((l) => l.value === request.look)
     ? request.look
@@ -659,25 +653,27 @@ function card(
   const busy = pending(preview, request, looks)
   const chosen = looks.find((l) => l.value === look)
   const open = openSettings || confirmReset
-  const count = testSteps(preview).length
-  const values = [
-    chosen && `<b>${escape(chosen.label)}</b>`,
-    auto && 'connexion démo',
-  ].filter(Boolean)
+  const decision = review(preview, request, { confirmMerge, mergeEnabled })
   return `
-  <article class="card" id="${key}">
+  <article class="card" id="${keyOf(preview)}">
     <div class="card-main">
     ${cardTop(preview, project)}
     ${cardText(preview)}
+    ${decision.outcome ?? ''}
+    ${busy ? '<p class="pending"><span class="work" aria-hidden="true"><span></span></span>Application en cours…</p>' : ''}
     </div>
-    <div class="card-acts">
-    <div class="row ${count ? 'lead' : 'one'}">
+    ${
+      decision.confirm ??
+      `<div class="card-bar">
       <a class="btn primary" href="${escape(outLink(preview.url, userAgent))}">Ouvrir ${ico('open')}</a>
-      ${steps(preview)}
-    </div>
-    ${review(preview, request, { confirmMerge, mergeEnabled })}
-    </div>
-    <a class="settings-line" href="${cardLink(preview, open ? '' : 'reglages')}" aria-expanded="${open}">${ico('settings')}<span>${['Réglages', ...values].join(' · ')}</span>${ico(open ? 'down' : 'right')}</a>
+      ${decision.slot}
+      <div class="tools">
+        ${steps(preview)}
+        <a class="tool" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>
+        <a class="tool" href="${cardLink(preview, open ? '' : 'reglages')}" aria-expanded="${open}">${ico('settings')}Réglages</a>
+      </div>
+    </div>`
+    }
     ${
       open
         ? settings(preview, {
@@ -689,7 +685,6 @@ function card(
           })
         : ''
     }
-    ${busy ? '<p class="pending"><span class="work" aria-hidden="true"><span></span></span>Application en cours…</p>' : ''}
   </article>`
 }
 

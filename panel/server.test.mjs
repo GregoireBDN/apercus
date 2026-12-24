@@ -169,7 +169,7 @@ test('a setting from the page is written as a request', async () => {
   const closed = cardOf(await page('/app/capi'), 12)
   assert.match(
     closed,
-    /<a class="settings-line" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false">/,
+    /<a class="tool" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false">/,
   )
   assert.doesNotMatch(closed, /name="autoSignIn"/)
   const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
@@ -241,8 +241,8 @@ test('one look only: its name, no choice', async () => {
     const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
     assert.doesNotMatch(html, /name="look"/)
     assert.match(html, /<span>Apparence<\/span><span class="set-value">Dév</)
-    // Folded, the line says it.
-    assert.match(cardOf(await page('/app/capi'), 12), /Réglages · <b>Dév<\/b>/)
+    // Folded, the bar only names the settings.
+    assert.doesNotMatch(cardOf(await page('/app/capi'), 12), /set-value/)
   } finally {
     await writeIndex()
   }
@@ -380,7 +380,7 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
     /class="btn merge" href="\/app\/capi\?merge=capi-pr-14#capi-pr-14"><svg[^>]*>.*?<\/svg>Fusionner/,
   )
   assert.match(cardOf(html, 14), /s-review.*À valider/)
-  assert.ok(cardOf(html, 14).includes(`<a class="btn" href="${THREAD}">`))
+  assert.ok(cardOf(html, 14).includes(`<a class="tool" href="${THREAD}">`))
   // No tested commit yet (a new one is building): Fusionner greyed out; a link
   // that is not a Claude thread is never shown, the pull request is.
   assert.doesNotMatch(cardOf(html, 15), /merge=capi-pr-15/)
@@ -390,12 +390,12 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
   )
   assert.match(
     cardOf(html, 15),
-    /<a class="btn" href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15"><svg[^>]*>.*?<\/svg>Corriger/,
+    /<a class="tool" href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15"><svg[^>]*>.*?<\/svg>Corriger/,
   )
   assert.doesNotMatch(html, /evil\.example/)
-  // Not waiting for the owner: no Fusionner, the card says why; Corriger stays.
+  // Not waiting for the owner: no Fusionner, its state says it; Corriger stays.
   assert.doesNotMatch(cardOf(html, 13), /Fusionner/)
-  assert.match(cardOf(html, 13), /<span class="why">Pas encore à valider</)
+  assert.doesNotMatch(cardOf(html, 13), /class="btn (merge|off)"/)
   assert.match(cardOf(html, 13), /s-ready.*Prête/)
   assert.match(cardOf(html, 13), /Corriger/)
   assert.doesNotMatch(cardOf(html, 13), /merge=capi-pr-13/)
@@ -516,7 +516,7 @@ test("preview.sh's answer shows on the card; the token's expiry a month ahead", 
     const html = await page('/app/capi')
     assert.match(
       cardOf(html, 14),
-      /Fusionner<\/a>.*<p class="note merge-note">.*Nouvelle version/s,
+      /<p class="note merge-note">.*Nouvelle version.*Fusionner<\/a>/s,
     )
     assert.match(html, /Le jeton GitHub expire le 20 déc\./)
   } finally {

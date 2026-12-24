@@ -52,7 +52,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 
 ## Espace et formes
 
-- La liste prend toute la largeur de l'écran, une carte par ligne : deux cartes ne sont jamais côte à côte, leurs hauteurs diffèrent. Dès que la ligne fait 720 px, la carte se couche : ce qu'elle est à gauche (état, titre, phrase), ce qu'on en fait à droite (380 px de boutons) ; les réglages passent dessous, sur toute la ligne. La page de test reste une colonne de `column` de large.
+- La liste prend toute la largeur de l'écran, une carte par ligne : deux cartes ne sont jamais côte à côte, leurs hauteurs diffèrent. La page de test reste une colonne de `column` de large.
 - Marge de page et de carte : `space-4`. Entre deux cartes et entre les blocs d'une carte : `space-3`. Entre deux boutons : `space-2`.
 - Tout ce qui se touche fait au moins `tap` (44 px). Un bouton fait `control` (48 px).
 - La page tient sans défilement de côté jusqu'à 320 px.
@@ -85,11 +85,10 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 
 1. Où ça en est : l'état à gauche, le repère (`#1388 · a1b2c3d`) à droite.
 2. Ce que c'est : le titre, sa phrase.
-3. Regarder : « Ouvrir » et « Tester ».
-4. Décider : « Fusionner » et « Corriger ».
-5. Les réglages, repliés en une ligne.
+3. Son bandeau d'actions, sur fond `fill` : deux vrais boutons au plus, « Ouvrir » et, quand c'est à valider, « Fusionner » (ou son état, grisé). Au bout du bandeau, en liens discrets : « Tester », « Corriger », « Réglages ».
+4. Les réglages, ouverts sous le bandeau par leur lien.
 
-Une carte qu'on ne peut pas ouvrir s'arrête à l'étape 2, avec sa jauge ou ses actions de secours.
+Sur un téléphone, les deux boutons se partagent la première ligne du bandeau et les liens la seconde ; à partir de 720 px tout tient sur une ligne. Demander de fusionner remplace le bandeau par la question. Une carte qu'on ne peut pas ouvrir s'arrête à l'étape 2, avec sa jauge ; en échec, son bandeau porte « Corriger » et « GitHub ».
 
 ## Mouvement
 
