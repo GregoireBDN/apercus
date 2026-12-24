@@ -586,12 +586,14 @@ function waitingCard(preview, project) {
   const failed = FAILURES.has(preview.state)
   return `
   <article class="card${preview.state === 'removing' ? ' gone' : ''}" id="${keyOf(preview)}">
+    <div class="card-main">
     ${cardTop(preview, project)}
     ${cardText(preview, false)}
     ${preview.state === 'building' ? meter(preview) : ''}
+    </div>
     ${
       failed
-        ? `<div class="row"><a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a><a class="btn" href="${escape(preview.pullUrl)}">GitHub ${ico('open')}</a></div>`
+        ? `<div class="card-acts"><div class="row"><a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a><a class="btn" href="${escape(preview.pullUrl)}">GitHub ${ico('open')}</a></div></div>`
         : ''
     }
   </article>`
@@ -627,6 +629,8 @@ function settings(preview, { action, looks, chosen, auto, confirmReset }) {
     </section>`
 }
 
+// One card per line, whatever the screen: on a wide one it lies down, what it
+// is on the left (.card-main), what to do on the right (.card-acts).
 // A card that can be opened, top to bottom in the order the owner acts: where
 // it is, what it is, look at it (open, how to test), decide (merge or fix),
 // then its settings, folded into one line that says their values. The line
@@ -662,13 +666,17 @@ function card(
   ].filter(Boolean)
   return `
   <article class="card" id="${key}">
+    <div class="card-main">
     ${cardTop(preview, project)}
     ${cardText(preview)}
+    </div>
+    <div class="card-acts">
     <div class="row ${count ? 'lead' : 'one'}">
       <a class="btn primary" href="${escape(outLink(preview.url, userAgent))}">Ouvrir ${ico('open')}</a>
       ${steps(preview)}
     </div>
     ${review(preview, request, { confirmMerge, mergeEnabled })}
+    </div>
     <a class="settings-line" href="${cardLink(preview, open ? '' : 'reglages')}" aria-expanded="${open}">${ico('settings')}<span>${['Réglages', ...values].join(' · ')}</span>${ico(open ? 'down' : 'right')}</a>
     ${
       open

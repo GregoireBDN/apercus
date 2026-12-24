@@ -140,17 +140,39 @@ ul {
 .shell.page {
   max-width: var(--column);
 }
-/* Toute la largeur : autant de colonnes de cartes que l'écran en porte. Un
-   titre de groupe, un avis ou l'écran vide prennent la ligne entière. */
+/* Toute la largeur, une carte par ligne. Quand la ligne est large, la carte
+   se couche : ce qu'elle est à gauche, ce qu'on en fait à droite. */
 .list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 336px), 1fr));
-  align-items: start;
+  gap: var(--space-3);
+  min-width: 0;
+  container-type: inline-size;
+}
+.card-main,
+.card-acts {
+  display: grid;
   gap: var(--space-3);
   min-width: 0;
 }
-.list > :not(.card) {
-  grid-column: 1 / -1;
+@container (min-width: 720px) {
+  .card {
+    grid-template-columns: minmax(0, 1fr) 380px;
+    column-gap: var(--space-5);
+    align-items: start;
+  }
+  .card > :not(.card-main, .card-acts) {
+    grid-column: 1 / -1;
+  }
+  .card-main:only-child,
+  .card-main:has(+ :not(.card-acts)) {
+    grid-column: 1 / -1;
+  }
+  .summary {
+    max-width: 68ch;
+  }
+  .skel {
+    min-height: 0;
+  }
 }
 
 /* ---- L'en-tête : la mire, le nom, la prochaine vérification ----------- */

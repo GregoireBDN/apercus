@@ -52,7 +52,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 
 ## Espace et formes
 
-- La liste prend toute la largeur de l'écran : autant de colonnes de cartes qu'il en porte (336 px au moins chacune), une seule sur un téléphone. Chaque carte garde sa propre hauteur. Un titre de groupe ou un avis prend la ligne entière. La page de test reste une colonne de `column` de large.
+- La liste prend toute la largeur de l'écran, une carte par ligne : deux cartes ne sont jamais côte à côte, leurs hauteurs diffèrent. Dès que la ligne fait 720 px, la carte se couche : ce qu'elle est à gauche (état, titre, phrase), ce qu'on en fait à droite (380 px de boutons) ; les réglages passent dessous, sur toute la ligne. La page de test reste une colonne de `column` de large.
 - Marge de page et de carte : `space-4`. Entre deux cartes et entre les blocs d'une carte : `space-3`. Entre deux boutons : `space-2`.
 - Tout ce qui se touche fait au moins `tap` (44 px). Un bouton fait `control` (48 px).
 - La page tient sans défilement de côté jusqu'à 320 px.
