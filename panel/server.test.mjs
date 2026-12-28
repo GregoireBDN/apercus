@@ -176,7 +176,7 @@ test('a setting from the page is written as a request', async () => {
   const closed = cardOf(await page('/app/capi'), 12)
   assert.match(
     closed,
-    /<a class="tool wide" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false">/,
+    /<a class="btn plus" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false"/,
   )
   assert.doesNotMatch(closed, /name="autoSignIn"/)
   const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
@@ -352,40 +352,38 @@ test('the phone app: open it, publish it again, remove it', async () => {
     const link = (n) => `href="${EXPO.replace('&', '&amp;')}${n}"`
     const opened = async (n) =>
       cardOf(await page(`/app/capi?reglages=capi-pr-${n}`), n)
-    const ready = cardOf(html, 60)
-    assert.ok(ready.includes(`<a class="btn expo-open" ${link(60)}`))
+    // Closed, the bar holds « Ouvrir » and the three dots; the app is behind.
+    assert.doesNotMatch(cardOf(html, 60), /exp:\/\/|name="expo"/)
+    const ready = await opened(60)
+    assert.match(ready, /class="tile expo-open"[^]*Ouvrir dans Expo/)
+    assert.ok(ready.includes(link(60)))
     // A computer cannot open Expo Go: the code to scan.
     assert.match(
       ready,
-      /class="btn expo-scan" href="https:\/\/qr\.expo\.dev\/eas-update\?projectId=/,
+      /class="tile expo-scan"[^]*href="https:\/\/qr\.expo\.dev\/eas-update\?projectId=/,
     )
-    // The rest is one tap away, with the settings.
-    assert.doesNotMatch(ready, /name="expo"/)
-    assert.match(
-      await opened(60),
-      /value="publish"[^]*Régénérer[^]*value="cut"/,
-    )
+    assert.match(ready, /value="publish"[^]*Régénérer[^]*value="cut"/)
     assert.doesNotMatch(ready, /lance d&#39;abord|lance d'abord/)
     // Without its preview: the link too, and what it needs.
-    assert.ok(cardOf(html, 61).includes(link(61)))
+    assert.ok((await opened(61)).includes(link(61)))
     assert.match(cardOf(html, 61), /lance d&#39;abord l&#39;aperçu/)
     assert.match(await opened(61), /value="cut"/)
-    assert.match(cardOf(html, 62), /value="publish"[^]*Générer Expo/)
-    assert.doesNotMatch(cardOf(html, 62), /exp:\/\//)
+    assert.match(await opened(62), /Générer Expo[^]*value="publish"/)
+    assert.doesNotMatch(await opened(62), /exp:\/\//)
     // On its way: the version before stays open, nothing to ask twice.
-    assert.ok(cardOf(html, 63).includes(link(63)))
+    assert.ok((await opened(63)).includes(link(63)))
     assert.match(cardOf(html, 63), /nouvelle version dans ~3 min/)
     assert.doesNotMatch(await opened(63), /name="expo"/)
     assert.match(await opened(63), /Prête dans ~3 min/)
-    assert.match(cardOf(html, 64), /Réessayer Expo/)
-    assert.match(cardOf(html, 65), /Générer Expo/)
+    assert.match(await opened(64), /Réessayer Expo/)
+    assert.match(await opened(65), /Générer Expo/)
     assert.match(
       await opened(66),
       /Régénérer Expo <span class="tile-why">en retard</,
     )
     for (const n of [67, 68])
-      assert.doesNotMatch(cardOf(html, n), /exp:\/\/|evil/)
-    assert.doesNotMatch(cardOf(html, 69), /Expo/)
+      assert.doesNotMatch(await opened(n), /exp:\/\/|evil/)
+    assert.doesNotMatch(await opened(69), /Expo/)
     assert.ok((await page('/tester/capi/60')).includes(link(60)))
 
     assert.equal((await post('/pr/capi/62', 'expo=publish')).status, 303)
@@ -393,10 +391,10 @@ test('the phone app: open it, publish it again, remove it', async () => {
     assert.equal(asked.expo.do, 'publish')
     assert.match(asked.expo.id, /^[0-9a-f]{12}$/)
     // Shown at once, before the engine sends it.
-    assert.match(cardOf(await page('/app/capi'), 62), /Expo · ~3 min/)
+    assert.match(await opened(62), /Prête dans ~3 min/)
     await post('/pr/capi/60', 'expo=cut')
-    const cutting = cardOf(await page('/app/capi'), 60)
-    assert.match(cutting, /Coupure Expo/)
+    const cutting = await opened(60)
+    assert.match(cutting, /Coupure en cours/)
     assert.doesNotMatch(cutting, /exp:\/\//)
     // A setting changed meanwhile keeps the ask.
     await post('/pr/capi/60', 'autoSignIn=off')
@@ -480,7 +478,13 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
     /class="btn merge" href="\/app\/capi\?merge=capi-pr-14#capi-pr-14"><svg[^>]*>.*?<\/svg>Fusionner/,
   )
   assert.match(cardOf(html, 14), /s-review.*À valider/)
-  assert.ok(cardOf(html, 14).includes(`<a class="tool" href="${THREAD}">`))
+  // Corriger is behind the three dots.
+  const opened = async (n) =>
+    cardOf(await page(`/app/capi?reglages=capi-pr-${n}`), n)
+  assert.doesNotMatch(cardOf(html, 14), /Corriger/)
+  assert.ok(
+    (await opened(14)).includes(`href="${THREAD}" aria-label="Corriger"`),
+  )
   // No tested commit yet (a new one is building): Fusionner greyed out; a link
   // that is not a Claude thread is never shown, the pull request is.
   assert.doesNotMatch(cardOf(html, 15), /merge=capi-pr-15/)
@@ -489,15 +493,15 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
     /<span class="btn off" aria-disabled="true">Nouvelle version/,
   )
   assert.match(
-    cardOf(html, 15),
-    /<a class="tool" href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15"><svg[^>]*>.*?<\/svg>Corriger/,
+    await opened(15),
+    /href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15" aria-label="Corriger"/,
   )
-  assert.doesNotMatch(html, /evil\.example/)
+  assert.doesNotMatch(html + (await opened(15)), /evil\.example/)
   // Not waiting for the owner: no Fusionner, its state says it; Corriger stays.
   assert.doesNotMatch(cardOf(html, 13), /Fusionner/)
   assert.doesNotMatch(cardOf(html, 13), /class="btn (merge|off)"/)
   assert.match(cardOf(html, 13), /s-ready.*Prête/)
-  assert.match(cardOf(html, 13), /Corriger/)
+  assert.match(await opened(13), /Corriger/)
   assert.doesNotMatch(cardOf(html, 13), /merge=capi-pr-13/)
 })
 
@@ -662,7 +666,13 @@ test('previews on demand: every pull request is listed, started and stopped from
   )
   assert.doesNotMatch(cardOf(html, 33), /Ouvrir <|value="off"/)
   // Running, starting or queued: it can be stopped.
-  assert.match(cardOf(html, 30), /name="preview" value="off".*Arrêter/)
+  assert.match(
+    cardOf(
+      await (await fetch(base + '/app/capi?reglages=capi-pr-30')).text(),
+      30,
+    ),
+    /name="preview" value="off".*Arrêter/,
+  )
   assert.match(cardOf(html, 31), /name="preview" value="off".*Arrêter/)
   assert.match(cardOf(html, 32), /En attente d&#39;une place/)
   assert.match(cardOf(html, 32), /name="preview" value="off".*Retirer/)
@@ -779,12 +789,12 @@ test('each state has its tag; only a ready preview can be opened', async () => {
 })
 
 test('a card with test steps links to its test page; one without does not', async () => {
-  const html = await (await fetch(base + '/app/capi')).text()
+  const opened = (n) => page(`/app/capi?reglages=capi-pr-${n}`)
   assert.match(
-    html,
-    /href="\/tester\/capi\/14"[^>]*><svg[^>]*>.*?<\/svg>Tester <span class="n">2</,
+    await opened(14),
+    /Tester <span class="tile-why">2 étapes<[^]*href="\/tester\/capi\/14"/,
   )
-  assert.doesNotMatch(html, /href="\/tester\/capi\/12"/)
+  assert.doesNotMatch(await opened(12), /href="\/tester\//)
 })
 
 test('the test page: numbered steps, expected result apart, path on the preview, Fusionner', async () => {

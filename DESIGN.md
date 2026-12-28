@@ -68,12 +68,11 @@ Un seul jeu, dessiné pour le panneau et écrit dans la page (`<svg class="ico">
 | liste cochée                                      | « Tester »                                               |
 | branches                                          | « Fusionner »                                            |
 | crayon                                            | « Corriger »                                             |
-| curseurs                                          | « Réglages »                                             |
 | flèche droite                                     | à toi                                                    |
 | coche, sablier, lecture, boucle, croix, corbeille | les états                                                |
 | clé                                               | le jeton de fusion                                       |
 | téléphone                                         | l'app mobile, dans Expo Go                               |
-| trois points                                      | le reste d'une carte, sur un téléphone                   |
+| trois points                                      | le reste d'une carte                                     |
 
 Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le retour, l'ouverture d'une étape et le bouton d'un réglage, dont le mot est juste à côté ; ils ont un `aria-label`.
 
@@ -87,16 +86,18 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 
 1. Où ça en est : l'état à gauche, le repère (`#1388 · a1b2c3d`) à droite.
 2. Ce que c'est : le titre, sa phrase.
-3. Son bandeau d'actions, sur fond `fill`, une seule ligne de boutons : « Ouvrir », « Expo » si le projet a une app mobile (ou « Générer Expo »), et, quand c'est à valider, « Fusionner » (ou son état, grisé). « Expo » ouvre Expo Go sur un téléphone, le code QR sur un ordinateur. Au bout, en liens discrets : « Tester », « Corriger », « Réglages », « Arrêter ».
-4. Les réglages, ouverts sous le bandeau par leur lien : une case par réglage, sur `ground`, avec quelques mots qui disent l'action et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. Toutes de la même taille : quatre par ligne sur un ordinateur, deux sur une tablette, empilées sur un téléphone, commandes à droite. « Régénérer » et « Couper » l'app Expo y sont, ou la raison de leur absence. Ce qui n'a qu'un choix possible n'est pas un réglage : il n'est pas montré.
+3. Son bandeau, sur fond `fill` : « Ouvrir », « Fusionner » quand c'est à valider (ou son état, grisé), et trois points. Jamais plus de deux boutons avant les trois points.
+4. Derrière les trois points, tout le reste, sous le bandeau : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », l'app dans Expo Go ou son code QR sur un ordinateur, « Corriger », « Arrêter l'aperçu »), puis les réglages (connexion et données démo, app Expo).
 
-Sur un téléphone, les boutons font `tap` (44 px), sans icône, et les liens discrets se replient derrière les trois points, sauf « Tester ». À partir de 720 px tout tient sur une ligne. Demander de fusionner remplace le bandeau par la question. Une carte qu'on ne peut pas ouvrir s'arrête à l'étape 2, avec sa jauge ; en échec, son bandeau porte « Corriger » et « GitHub ».
+Les cases ont toutes la même taille : quatre par ligne sur un ordinateur, deux sur une tablette, empilées sur un téléphone. Une question ou une raison prend deux places. Ce qui n'a qu'un choix possible n'est pas un réglage : il n'est pas montré.
+
+Demander de fusionner remplace le bandeau par la question. Une carte qu'on ne peut pas ouvrir a un seul bouton, ce qu'elle attend : « Corriger » en échec, « Lancer l'aperçu » sans aperçu, « Arrêter » ou « Retirer » en route.
 
 ## Les places et les aperçus à la demande
 
 - En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase.
-- Une pull request **sans aperçu** a une carte en creux (un filet, pas de fond), comme une place libre : son état gris, son titre, « Lancer l'aperçu » en bouton discret et « GitHub ». Le noir reste à « Ouvrir ».
-- « Arrêter » est un lien discret au bout du bandeau de toute carte qui tient une place ; « Retirer » sur une carte qui attend une place.
+- Une pull request **sans aperçu** a une carte en creux (un filet, pas de fond), comme une place libre : son état gris, son titre, « Lancer l'aperçu » en bouton discret. Le noir reste à « Ouvrir ».
+- « Arrêter l'aperçu » est derrière les trois points d'une carte prête ; en route, c'est son bouton, et « Retirer » sur une carte qui attend une place.
 - Quand toutes les places sont prises, « Lancer » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
 - Les groupes, dans l'ordre : À valider, En préparation, Prêtes, En échec, En cours de suppression, En attente, Sans aperçu.
 

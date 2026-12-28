@@ -349,8 +349,8 @@ ul {
 }
 
 /* ---- La carte d'aperçu ------------------------------------------------ */
-/* La carte : ce qu'elle est en haut, puis son bandeau d'actions. Deux vrais
-   boutons au plus (Ouvrir, Fusionner) ; le reste en liens discrets. */
+/* La carte : ce qu'elle est en haut, puis son bandeau : « Ouvrir », « Fusionner »
+   et trois points. Le reste s'ouvre dessous, en cases. */
 .card {
   background: var(--surface);
   border-radius: var(--radius-lg);
@@ -365,40 +365,19 @@ ul {
   padding: var(--space-4);
 }
 .card-bar {
-  display: grid;
-  gap: var(--space-1) var(--space-2);
+  display: flex;
+  gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
   background: var(--fill);
 }
-.card-bar.asking {
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-2);
-  align-items: center;
+.card-bar .btn {
+  flex: 1 1 0;
+  min-width: 0;
 }
-/* Sur un téléphone : les boutons sur une ligne, moins hauts et sans leurs
-   icônes, puis les trois points. */
-.acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.acts .btn {
-  flex: 1 1 auto;
-  min-height: var(--tap);
-  padding: 0 10px;
-  font-size: 15px;
-  white-space: nowrap;
-}
-.acts .btn .ico {
-  display: none;
-}
-.acts .btn.plus {
-  flex: 0 0 var(--tap);
+.card-bar .btn.plus {
+  flex: 0 0 var(--control);
   padding: 0;
   margin-left: auto;
-}
-.btn.plus .ico {
-  display: block;
 }
 .btn.plus[aria-expanded='true'] {
   box-shadow: inset 0 0 0 2px var(--ink);
@@ -409,49 +388,17 @@ ul {
 .card-bar .btn.off {
   box-shadow: inset 0 0 0 1px var(--edge-strong);
 }
-.tools {
-  display: flex;
+.card-bar.asking {
   flex-wrap: wrap;
-  gap: 0 var(--space-4);
-  margin-bottom: calc(-1 * var(--space-2));
-}
-.tool.wide,
-.card:not(.open) .tools:not(:has(.test)),
-.card:not(.open) .tools > :not(.test) {
-  display: none;
-}
-.tool {
-  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: var(--tap);
-  min-width: var(--tap);
-  padding: 0 var(--space-1);
-  font: 600 14px/18px var(--font-sans);
-}
-.tool .n {
-  font: 500 12.5px/16px var(--font-mono);
-  opacity: 0.75;
-}
-.tool[aria-expanded='true'] {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  text-decoration-thickness: 2px;
 }
 .card-bar.asking p {
-  grid-column: 1 / -1;
+  flex: 1 0 100%;
   font-weight: 600;
 }
 /* Un bouton du bandeau dans son formulaire : comme s'il y était seul. */
-.bar-form,
-.tool-form {
+.bar-form {
   display: contents;
-}
-button.tool {
-  border: 0;
-  background: none;
-  color: inherit;
-  cursor: pointer;
 }
 /* Une pull request sans aperçu : la carte en creux, comme une place libre. */
 .card.without {
@@ -465,16 +412,16 @@ button.tool {
 .card.without .card-bar .btn:not(.primary) {
   background: var(--fill);
 }
-/* « Expo » ouvre Expo Go sur un téléphone, le code à scanner ailleurs. */
-.btn.expo-scan {
+/* L'app dans Expo Go sur un téléphone, le code à scanner ailleurs. */
+.expo-scan.expo-scan {
   display: none;
 }
 @media (hover: hover) {
-  .btn.expo-open {
+  .expo-open.expo-open {
     display: none;
   }
-  .btn.expo-scan {
-    display: inline-flex;
+  .expo-scan.expo-scan {
+    display: flex;
   }
 }
 .dock-expo {
@@ -508,49 +455,21 @@ button.tool {
   padding: var(--space-4);
   gap: var(--space-3);
 }
-/* Les plus petits téléphones : tout reste sur une ligne. */
+/* Les plus petits téléphones : les mots d'abord. */
 @container (max-width: 310px) {
-  .acts {
-    gap: 4px;
-  }
-  .acts .btn {
-    padding: 0 4px;
-    font-size: 14px;
+  .card-bar .btn:not(.plus) .ico {
+    display: none;
   }
 }
 @container (min-width: 720px) {
-  .card-bar {
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
+  .card-bar .btn:not(.plus) {
+    flex: 0 1 200px;
   }
-  .acts .btn {
-    min-width: 140px;
-    min-height: var(--control);
-    font-size: 16px;
-  }
-  .acts .btn .ico {
-    display: block;
-  }
-  .acts .btn.plus {
-    display: none;
-  }
-  .card .tools.tools.tools,
-  .card .tools.tools > .tool {
-    display: flex;
-  }
-  .card .tools.tools > .tool-form {
-    display: contents;
-  }
-  .tools.tools {
-    margin-bottom: 0;
-    grid-column: 2;
-    justify-content: flex-end;
-  }
-  .card-bar.asking {
-    grid-template-columns: minmax(0, 1fr) 200px 200px;
+  .card-bar .btn.plus {
+    margin-left: 0;
   }
   .card-bar.asking p {
-    grid-column: 1;
+    flex: 1 1 0;
   }
   .summary {
     max-width: 68ch;
@@ -722,10 +641,6 @@ a.meta {
 .btn.small {
   min-height: var(--tap);
   font-size: 15px;
-}
-.btn .n {
-  font: 500 12.5px/16px var(--font-mono);
-  opacity: 0.75;
 }
 code {
   font: 500 0.875em var(--font-mono);
