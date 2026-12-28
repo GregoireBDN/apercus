@@ -849,7 +849,7 @@ test('each state has its tag; only a ready preview can be opened', async () => {
   )
   assert.match(
     stateTag(preview(1, { updating: true })),
-    /s-wait.*Prête · nouvelle version/,
+    /s-wait.*Prête · mise à jour/,
   )
   assert.match(stateTag(preview(1)), /s-ready.*Prête/)
   assert.match(stateTag(preview(1, { review: true })), /s-review.*À valider/)

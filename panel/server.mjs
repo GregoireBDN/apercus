@@ -586,8 +586,7 @@ function buildLeft(preview, now = Date.now()) {
 export function stateTag(preview, now = Date.now()) {
   if (preview.state === 'up') {
     const word = awaitsOwner(preview) ? 'À valider' : 'Prête'
-    if (preview.updating)
-      return tag('wait', 'refresh', `${word} · nouvelle version en route`)
+    if (preview.updating) return tag('wait', 'refresh', `${word} · mise à jour`)
     return awaitsOwner(preview)
       ? tag('review', 'you', word)
       : tag('ready', 'check', word)
@@ -689,9 +688,9 @@ const openLink = (preview, userAgent, step) =>
     userAgent,
   )
 
-/** A card's top line: its state on the left, its mark on the right (the pull
- * request's number and the commit it runs, a link to the pull request; on
- * « Tout », its app's logo first), and what stops it while it runs. */
+/** A card's top line: its state, then its mark (the pull request's number and
+ * the commit it runs, a link to the pull request; on « Tout », its app's logo
+ * first), and alone at the end what stops it while it runs. */
 function cardTop(preview, project, stop = '') {
   const sha = validSha(preview.sha)
     ? `<span class="sha"> · ${preview.sha.slice(0, 7)}</span>`

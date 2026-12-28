@@ -84,7 +84,7 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 
 ## Une carte, de haut en bas
 
-1. Où ça en est : l'état à gauche, le repère (`#1388 · a1b2c3d`) à droite, puis « Arrêter » quand il tourne : ce bouton change l'état, il est à côté de lui. Sur un téléphone, le commit s'efface.
+1. Où ça en est : l'état, puis le repère (`#1388 · a1b2c3d`), et seul au bout de la ligne « Arrêter » quand il tourne : un filet et un carré rouge, plein. Sur un téléphone, le commit s'efface.
 2. Ce que c'est : le titre, sa phrase.
 3. Son bandeau, sur fond `fill` : « Ouvrir », « Fusionner » quand c'est à valider (ou son état, grisé), et trois points. Jamais plus de deux boutons avant les trois points.
 4. Derrière les trois points, tout le reste, sous le bandeau : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », l'app dans Expo Go ou son code QR sur un ordinateur, « Corriger »), puis les réglages (connexion et données démo, app Expo).
