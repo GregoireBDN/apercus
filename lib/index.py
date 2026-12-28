@@ -1,5 +1,5 @@
 # One project's part of the index: its previews and the looks they can take.
-import glob, json, os, re
+import glob, hashlib, json, os, re, time
 root, domain, repo = os.environ["PREVIEWS_DIR"], os.environ["DOMAIN"], os.environ["REPO"]
 project, project_label = os.environ["PROJECT"], os.environ["LABEL"]
 # The looks offered on the panel, in order: value and label.
@@ -24,6 +24,50 @@ try:
         builds = {}
 except (OSError, ValueError):
     builds = {}
+def table(path):
+    try:
+        with open(path) as f:
+            value = json.load(f)
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+# The phone app of pull request N in Expo Go (lib/expo.py), or None when the
+# project has none. `none` (never published), `building`, `ready`, `cutting`,
+# `cut` or `failed`; `url` whenever a version can be opened, even an older one.
+expo_seen = table(os.path.join(root, ".expo.json"))
+expo_asked = table(os.path.join(root, ".expo-asked.json"))
+# A request GitHub shows no run for after this long is lost.
+EXPO_LOST = 180
+def expo_of(n, sha, own):
+    if not os.environ.get("MOBILE_WORKFLOW"):
+        return None
+    seen = expo_seen.get(n) or {}
+    said, run, ask = seen.get("said") or {}, seen.get("run") or {}, expo_asked.get(n) or {}
+    answered, started, sent = said.get("at") or 0, run.get("at") or 0, ask.get("at") or 0
+    # A push does not publish again what the owner cut: that run says nothing.
+    if said.get("cut") and not run.get("ask"):
+        run, started = {}, 0
+    state, since = ("cut" if said.get("cut") else "ready" if said.get("url") else "none"), 0
+    going = {"publish": "building", "cut": "cutting"}
+    if ask and run.get("ask") != ask.get("id") and sent > max(started, answered):
+        state, since = "failed", sent
+        if ask.get("outcome") == "sent" and time.time() - sent < EXPO_LOST:
+            state = going.get(ask.get("do"), "building")
+    elif run and not run.get("over"):
+        state, since = going.get(run.get("do"), "building"), started
+    elif run.get("failed") and started > answered:
+        state, since = "failed", started
+    commit = str(said.get("commit") or "")
+    return {
+        "state": state,
+        "url": str(said.get("url") or ""),
+        "commit": commit,
+        "behind": bool(commit and sha and not sha.startswith(commit)),
+        # The app calls this preview, and not staging: it must be running.
+        "needsPreview": said.get("server") == own,
+        "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(since)) if since else "",
+        "asked": str(ask.get("id") or ""),
+    }
 def read(path):
     try:
         with open(path) as f:
@@ -136,12 +180,22 @@ for p in previews:
     info = meta.get(str(p["number"]), {})
     # `on` or `off`: what the owner asked; `auto`: it starts by itself.
     p["want"] = info.get("want") if info.get("want") in ("on", "off", "auto") else ""
+    p["expo"] = expo_of(str(p["number"]), str(info.get("sha") or ""), p["url"])
     p["draft"] = info.get("draft") is True
     p["updated"] = info.get("updated") if isinstance(info.get("updated"), int) else 0
 # Those with a preview first, then those that wait, then the rest.
 waiting = ("queued", "building", "build-failed", "no-image")
 previews.sort(key=lambda p: ((p["state"] == "idle") * 2 + (p["state"] in waiting), not p["visual"], -p["number"]))
-part = {"name": project, "label": project_label, "logo": os.environ["LOGO"], "looks": looks, "previews": previews}
+# Its hash goes in the logo's address: browsers keep an image, a new one shows
+# at once.
+logo_hash = ""
+if os.environ["LOGO"]:
+    try:
+        with open(os.path.join(os.environ["PUBLIC_DIR"], "logos", os.environ["LOGO"]), "rb") as f:
+            logo_hash = hashlib.sha256(f.read()).hexdigest()[:8]
+    except OSError:
+        pass
+part = {"name": project, "label": project_label, "logo": os.environ["LOGO"], "logoHash": logo_hash, "looks": looks, "previews": previews}
 tmp = os.path.join(root, ".index.json.tmp")
 with open(tmp, "w") as f:
     json.dump(part, f, ensure_ascii=False)

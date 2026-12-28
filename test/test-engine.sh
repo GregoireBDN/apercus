@@ -731,5 +731,8 @@ if ((fails)); then
 fi
 echo "all checks passed"
 
+# The phone apps opened in Expo Go.
+bash "$here/test-expo.sh"
+
 # The server's install script: here, so that CI runs it with the engine.
 bash "$here/test-install.sh"

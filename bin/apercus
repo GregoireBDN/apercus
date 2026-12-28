@@ -18,7 +18,7 @@
 #
 # A project is projects/<name>.conf (what it is: repository, images, compose
 # files, commands), projects/<name>.env (its previews' `.env` template) and, if any,
-# its logo, projects/<name>.svg or .png.
+# a logo of its own here, projects/<name>.svg or .png, instead of LOGO_FILE's.
 # A preview is the compose project <name>-pr-<n> in $ROOT/<name>/pr-<n>, at
 # https://<name>-pr-<n>.$DOMAIN. Only pull requests from the project's own
 # repository (never a fork) get one; every open one is listed on the panel.
@@ -46,6 +46,7 @@
 #   look        one of the project's LOOKS   the web's look, never its data
 #   autoSignIn  true | false                 the demo sign-in
 #   reset       a short id                   new id = fresh demo data
+#   expo        { id, do }                   publish or cut its phone app
 #   merge       { id, sha, client }          the tested commit, and the tailnet
 #                                            address of the device that asked
 #
@@ -59,6 +60,13 @@
 #                                     pull requests and contents read/write
 #   GITHUB_TOKEN_EXPIRES=YYYY-MM-DD   shown on the panel a month ahead
 #   PREVIEW_OWNER_LOGIN=…             the owner's tailnet login
+#
+# The phone app of a pull request, opened in Expo Go, is published by the
+# project's own MOBILE_WORKFLOW: the server holds no Expo token. Its comment on
+# the pull request says where the app is, its runs what is on its way (read
+# with the same token), and « Générer », « Régénérer » and « Couper » start it
+# through a `repository_dispatch` event, once per id (contents write). It
+# chooses nothing but the pull request's number and publish or cut.
 #
 # No file, no login or no `tailscale`: every merge is refused (fail closed).
 #
@@ -164,7 +172,7 @@ load_project() {
   LABEL=$1 REPO='' REGISTRY='' IMAGES='' SERVICES='' COMPOSE_FILES=() VERSION_VARS=''
   SETUP=() RESET='' HEALTH_SERVICE=web HEALTH_URL=http://localhost:3000/api/health
   FORBIDDEN_ALIASES='' FORBIDDEN_SERVICES='' LOOKS='local=Dév' DEFAULT_LOOK=local
-  PREVIEW_WORKFLOW=preview.yml MAIN_BRANCH=main
+  LOGO_FILE='' MOBILE_WORKFLOW='' PREVIEW_WORKFLOW=preview.yml MAIN_BRANCH=main
   # shellcheck source=/dev/null
   source "$PROJECTS_DIR/$1.conf"
   project_paths "$1"
@@ -176,12 +184,13 @@ load_project() {
   mkdir -p "$PREVIEWS_DIR"
 }
 
-# github_get NAME PATH — a GET on GitHub's public API, without a token. The
+# github_get NAME PATH [token] — a GET on GitHub's public API, without a token
+# unless asked (then through curl's standard input, like `graphql`). The
 # answer and its ETag are kept in $CACHE_DIR/NAME.*: an unchanged answer
 # (304) is read from there and does not count against the hourly limit, so
 # `sync` can run every 30 seconds.
 github_get() {
-  local name=$1 path=$2 body=$CACHE_DIR/$1.json etag=$CACHE_DIR/$1.etag tmp headers status
+  local name=$1 path=$2 auth=${3:-} body=$CACHE_DIR/$1.json etag=$CACHE_DIR/$1.etag tmp headers status
   local args=(-sS --max-time 30 -H 'Accept: application/vnd.github+json')
   mkdir -p "$CACHE_DIR"
   if [[ -s $body ]] && grep -Eqx '(W/)?"[0-9A-Za-z]{1,128}"' "$etag" 2>/dev/null; then
@@ -189,7 +198,12 @@ github_get() {
   fi
   tmp=$(mktemp "$CACHE_DIR/.$name.XXXXXX")
   headers=$(mktemp "$CACHE_DIR/.$name.headers.XXXXXX")
-  status=$(curl "${args[@]}" -o "$tmp" -D "$headers" -w '%{http_code}' "$GITHUB_API$path") || status=000
+  if [[ -n $auth ]]; then
+    status=$(printf 'header = "Authorization: Bearer %s"\n' "$auth" |
+      curl -K - "${args[@]}" -o "$tmp" -D "$headers" -w '%{http_code}' "$GITHUB_API$path") || status=000
+  else
+    status=$(curl "${args[@]}" -o "$tmp" -D "$headers" -w '%{http_code}' "$GITHUB_API$path") || status=000
+  fi
   case $status in
     200)
       tr -d '\r' <"$headers" | sed -n 's/^[Ee][Tt][Aa][Gg]: *//p' | tail -n 1 >"$etag"
@@ -566,6 +580,61 @@ graphql() {
       -H 'Accept: application/vnd.github+json' --data-binary "@$1" "$GITHUB_API/graphql"
 }
 
+# expo_lib COMMAND... — lib/expo.py on this project's files.
+expo_lib() {
+  META=$PULLS_META OUT=$PREVIEWS_DIR/.expo.json ASKED=$PREVIEWS_DIR/.expo-asked.json \
+    COMMENTS=$CACHE_DIR/comments.json RUNS=$CACHE_DIR/mobile-runs.json \
+    REQUESTS_DIR=$REQUESTS_DIR PROJECT=$PROJECT python3 -I "$LIB/expo.py" "$@"
+}
+
+# read_expo — what the project's phone app workflow published and is doing.
+# Without a token that works, only the comments, every five minutes at most:
+# GitHub gives 60 answers an hour then, which the pull request list needs. The
+# links stay; what is on its way is not told, and nothing can be asked. An
+# unreadable answer keeps the previous one. PREVIEW_RUNS_DIR replaces the API
+# (tests).
+read_expo() {
+  local token comments="/repos/$REPO/issues/comments?sort=updated&direction=desc&per_page=100"
+  [[ -n $MOBILE_WORKFLOW ]] || return 0
+  token=$(github_env GITHUB_TOKEN)
+  if [[ -n ${PREVIEW_RUNS_DIR:-} ]]; then
+    mkdir -p "$CACHE_DIR"
+    cp "$PREVIEW_RUNS_DIR/$PROJECT-comments.json" "$CACHE_DIR/comments.json" 2>/dev/null || true
+    cp "$PREVIEW_RUNS_DIR/$PROJECT-mobile-runs.json" "$CACHE_DIR/mobile-runs.json" 2>/dev/null || true
+  elif [[ -n $token ]] &&
+    github_get comments "$comments" "$token" >/dev/null; then
+    github_get mobile-runs "/repos/$REPO/actions/workflows/$MOBILE_WORKFLOW/runs?per_page=30" "$token" >/dev/null ||
+      log "$PROJECT: could not read the phone app's runs"
+  elif [[ -z $(find "$CACHE_DIR/.comments-read" -mmin -5 2>/dev/null) ]]; then
+    mkdir -p "$CACHE_DIR"
+    touch "$CACHE_DIR/.comments-read"
+    github_get comments "$comments" >/dev/null || log "$PROJECT: could not read the comments"
+  fi
+  expo_lib read
+}
+
+# apply_expo — sends what the panel asked of the phone apps, once per id.
+apply_expo() {
+  local n id action token status outcome
+  [[ -n $MOBILE_WORKFLOW ]] || return 0
+  token=$(github_env GITHUB_TOKEN)
+  while read -r n id action <&4; do
+    valid_number "$n" || continue
+    # Recorded before GitHub is called, like a merge: never sent twice.
+    expo_lib record "$n" "$id" "$action" failed
+    outcome=failed status=none
+    if [[ -n $token ]]; then
+      status=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+        curl -sS --max-time 30 -K - -o /dev/null -w '%{http_code}' -H 'Accept: application/vnd.github+json' \
+          --data-raw "{\"event_type\":\"mobile-preview\",\"client_payload\":{\"number\":$n,\"do\":\"$action\",\"id\":\"$id\"}}" \
+          "$GITHUB_API/repos/$REPO/dispatches") || status=000
+      [[ $status != 204 ]] || outcome=sent
+    fi
+    expo_lib record "$n" "$id" "$action" "$outcome"
+    log "$PROJECT-pr-$n: phone app, $action $outcome ($status)"
+  done 4< <(expo_lib asked)
+}
+
 # merge_outcome N ID OUTCOME — the card's answer, read by write_index.
 merge_outcome() {
   printf '{"id": "%s", "outcome": "%s", "at": "%s"}\n' "$2" "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -669,17 +738,37 @@ apply_project() {
   return "$failed"
 }
 
-# publish_logo — the project's logo (projects/<name>.svg or .png, optional),
-# where the panel serves it from. Prints its file name.
+# fetch_logo — the project's own logo (LOGO_FILE, svg or png) from its main
+# branch, every ten minutes at most: a new one shows by itself. What is not an
+# image, or not reachable, keeps the previous copy.
+fetch_logo() {
+  local extension=${LOGO_FILE##*.} target tmp
+  [[ $LOGO_FILE == *.svg || $LOGO_FILE == *.png ]] || return 0
+  target=$PREVIEWS_DIR/.logo.$extension
+  tmp=$target.tmp
+  [[ -z $(find "$PREVIEWS_DIR/.logo-read" -mmin -10 2>/dev/null) ]] || return 0
+  touch "$PREVIEWS_DIR/.logo-read"
+  if [[ $GITHUB_RAW == /* ]]; then
+    cp "$GITHUB_RAW/$REPO/$MAIN_BRANCH/$LOGO_FILE" "$tmp" 2>/dev/null
+  else
+    curl -fsS --max-time 30 --max-filesize 300000 -o "$tmp" "$GITHUB_RAW/$REPO/$MAIN_BRANCH/$LOGO_FILE" </dev/null
+  fi && if [[ $extension == svg ]]; then grep -q '<svg' "$tmp"; else [[ $(head -c 4 "$tmp" | tail -c 3) == PNG ]]; fi &&
+    mv -f "$tmp" "$target" && return 0
+  rm -f "$tmp"
+  log "$PROJECT: could not read its logo"
+}
+
+# publish_logo — the project's logo (projects/<name>.svg or .png, else the one
+# fetch_logo read), where the panel serves it from. Prints its file name.
 publish_logo() {
-  local extension target
+  local source extension target
   [[ -d $PUBLIC_DIR ]] || return 0
   mkdir -p "$PUBLIC_DIR/logos"
-  for extension in svg png; do
-    [[ -f $PROJECTS_DIR/$PROJECT.$extension ]] || continue
+  for source in "$PROJECTS_DIR/$PROJECT".{svg,png} "$PREVIEWS_DIR/.logo".{svg,png}; do
+    [[ -f $source ]] || continue
+    extension=${source##*.}
     target=$PUBLIC_DIR/logos/$PROJECT.$extension
-    cmp -s "$PROJECTS_DIR/$PROJECT.$extension" "$target" ||
-      install -m 644 "$PROJECTS_DIR/$PROJECT.$extension" "$target" || return 0
+    cmp -s "$source" "$target" || install -m 644 "$source" "$target" || return 0
     echo "$PROJECT.$extension"
     return 0
   done
@@ -687,8 +776,8 @@ publish_logo() {
 
 # write_index — this project's part of the index, then the whole of it.
 write_index() {
-  PREVIEWS_DIR=$PREVIEWS_DIR PROJECT=$PROJECT LABEL=$LABEL LOGO=$(publish_logo) META=$PULLS_META DOMAIN=$DOMAIN REPO=$REPO \
-    BUILDS=$BUILDS REVIEW_LABELS=$REVIEW_LABELS THREAD_LINK_PATTERN=$THREAD_LINK_PATTERN \
+  PREVIEWS_DIR=$PREVIEWS_DIR PROJECT=$PROJECT LABEL=$LABEL LOGO=$(publish_logo) PUBLIC_DIR=$PUBLIC_DIR META=$PULLS_META DOMAIN=$DOMAIN REPO=$REPO \
+    BUILDS=$BUILDS MOBILE_WORKFLOW=$MOBILE_WORKFLOW REVIEW_LABELS=$REVIEW_LABELS THREAD_LINK_PATTERN=$THREAD_LINK_PATTERN \
     LOOKS=$LOOKS DEFAULT_LOOK=$DEFAULT_LOOK python3 -I "$LIB/index.py"
   merge_index
 }
@@ -887,6 +976,8 @@ sync() {
   # Remove first, whatever the project, so the memory is free before anything
   # starts.
   each mark || failed=1
+  each read_expo || failed=1
+  each fetch_logo || failed=1
   write_indexes
   each clean || failed=1
   write_indexes
@@ -903,6 +994,8 @@ sync() {
 
 apply() {
   local failed=0
+  # First: a request of the phone app never waits for a container.
+  each apply_expo || failed=1
   each apply_project || failed=1
   write_indexes
   return "$failed"

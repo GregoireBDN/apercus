@@ -176,7 +176,7 @@ test('a setting from the page is written as a request', async () => {
   const closed = cardOf(await page('/app/capi'), 12)
   assert.match(
     closed,
-    /<a class="tool" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false">/,
+    /<a class="tool wide" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false">/,
   )
   assert.doesNotMatch(closed, /name="autoSignIn"/)
   const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
@@ -324,6 +324,95 @@ test('only the allow-listed settings, for a running preview', async () => {
     415,
   )
   assert.equal((await post('/pr/capi/13', 'x='.padEnd(2000, 'a'))).status, 413)
+})
+
+const EXPO =
+  'exp://u.expo.dev/6a6abb04-faf4-4b92-8cde-3fb830de6766?runtime-version=exposdk%3A58.0.0&channel-name=pr-'
+const withExpo = (number, expo, extra) =>
+  preview(number, {
+    expo: { state: 'ready', url: EXPO + number, commit: 'abcdef0', ...expo },
+    ...extra,
+  })
+
+test('the phone app: open it, publish it again, remove it', async () => {
+  await writeIndex([
+    withExpo(60, { needsPreview: true }),
+    withExpo(61, { needsPreview: true }, { state: 'idle' }),
+    withExpo(62, { state: 'none', url: '', commit: '' }, { state: 'idle' }),
+    withExpo(63, { state: 'building', behind: true }),
+    withExpo(64, { state: 'failed', url: '' }),
+    withExpo(65, { state: 'cut', url: '' }),
+    withExpo(66, { behind: true }),
+    // Another pull request's channel, or another site: no link.
+    withExpo(67, { url: EXPO + '60' }),
+    withExpo(68, { url: 'https://evil.example/pr-68' }),
+    preview(69),
+  ])
+  try {
+    const html = await page('/app/capi')
+    const link = (n) => `href="${EXPO.replace('&', '&amp;')}${n}"`
+    const opened = async (n) =>
+      cardOf(await page(`/app/capi?reglages=capi-pr-${n}`), n)
+    const ready = cardOf(html, 60)
+    assert.ok(ready.includes(`<a class="btn expo-open" ${link(60)}`))
+    // A computer cannot open Expo Go: the code to scan.
+    assert.match(
+      ready,
+      /class="btn expo-scan" href="https:\/\/qr\.expo\.dev\/eas-update\?projectId=/,
+    )
+    // The rest is one tap away, with the settings.
+    assert.doesNotMatch(ready, /name="expo"/)
+    assert.match(
+      await opened(60),
+      /value="publish"[^]*Régénérer[^]*value="cut"/,
+    )
+    assert.doesNotMatch(ready, /lance d&#39;abord|lance d'abord/)
+    // Without its preview: the link too, and what it needs.
+    assert.ok(cardOf(html, 61).includes(link(61)))
+    assert.match(cardOf(html, 61), /lance d&#39;abord l&#39;aperçu/)
+    assert.match(await opened(61), /value="cut"/)
+    assert.match(cardOf(html, 62), /value="publish"[^]*Générer Expo/)
+    assert.doesNotMatch(cardOf(html, 62), /exp:\/\//)
+    // On its way: the version before stays open, nothing to ask twice.
+    assert.ok(cardOf(html, 63).includes(link(63)))
+    assert.match(cardOf(html, 63), /nouvelle version dans ~3 min/)
+    assert.doesNotMatch(await opened(63), /name="expo"/)
+    assert.match(cardOf(html, 64), /Réessayer Expo/)
+    assert.match(cardOf(html, 65), /Générer Expo/)
+    assert.match(await opened(66), /version précédente/)
+    for (const n of [67, 68])
+      assert.doesNotMatch(cardOf(html, n), /exp:\/\/|evil/)
+    assert.doesNotMatch(cardOf(html, 69), /Expo/)
+    assert.ok((await page('/tester/capi/60')).includes(link(60)))
+
+    assert.equal((await post('/pr/capi/62', 'expo=publish')).status, 303)
+    const asked = await request(62)
+    assert.equal(asked.expo.do, 'publish')
+    assert.match(asked.expo.id, /^[0-9a-f]{12}$/)
+    // Shown at once, before the engine sends it.
+    assert.match(cardOf(await page('/app/capi'), 62), /Expo · ~3 min/)
+    await post('/pr/capi/60', 'expo=cut')
+    const cutting = cardOf(await page('/app/capi'), 60)
+    assert.match(cutting, /Coupure Expo/)
+    assert.doesNotMatch(cutting, /exp:\/\//)
+    // A setting changed meanwhile keeps the ask.
+    await post('/pr/capi/60', 'autoSignIn=off')
+    assert.equal((await request(60)).expo.do, 'cut')
+    assert.equal((await post('/pr/capi/60', 'expo=delete')).status, 400)
+    // A project without a phone app.
+    assert.equal((await post('/pr/capi/69', 'expo=publish')).status, 400)
+    // No merge token: the links stay, nothing can be asked.
+    await writeIndex([withExpo(61), withExpo(62, { state: 'none', url: '' })], {
+      enabled: false,
+    })
+    const off = await page('/app/capi?reglages=capi-pr-61')
+    assert.ok(cardOf(off, 61).includes(link(61)))
+    assert.doesNotMatch(off, /name="expo"/)
+  } finally {
+    for (const n of [60, 62])
+      await rm(join(process.env.PANEL_REQUESTS_DIR, `capi-pr-${n}.json`))
+    await writeIndex()
+  }
 })
 
 test('nextRequest keeps nothing outside the allow-list from the old file', () => {
