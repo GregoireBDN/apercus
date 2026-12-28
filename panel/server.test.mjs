@@ -352,35 +352,37 @@ test('the phone app: open it, publish it again, remove it', async () => {
     const link = (n) => `href="${EXPO.replace('&', '&amp;')}${n}"`
     const opened = async (n) =>
       cardOf(await page(`/app/capi?reglages=capi-pr-${n}`), n)
-    // Closed, the bar holds « Ouvrir » and the three dots; the app is behind.
-    assert.doesNotMatch(cardOf(html, 60), /exp:\/\/|name="expo"/)
-    const ready = await opened(60)
-    assert.match(ready, /class="tile expo-open"[^]*Ouvrir dans Expo/)
+    const line = (card) =>
+      /<h4>App Expo<\/h4>[^]*?<\/(?:form|div)>\s*<\/div>\s*<div class="card-bar/.exec(
+        card,
+      )?.[0] ?? ''
+    // Its own line on the card: open it, or remove it.
+    const ready = line(cardOf(html, 60))
+    assert.match(ready, /<p>Prête<\/p>[^]*value="cut"[^]*Supprimer/)
     assert.ok(ready.includes(link(60)))
     // A computer cannot open Expo Go: the code to scan.
     assert.match(
       ready,
-      /class="tile expo-scan"[^]*href="https:\/\/qr\.expo\.dev\/eas-update\?projectId=/,
+      /expo-scan" href="https:\/\/qr\.expo\.dev\/eas-update\?projectId=/,
     )
-    assert.match(ready, /value="publish"[^]*Régénérer[^]*value="cut"/)
-    assert.doesNotMatch(ready, /ouvre d&#39;abord/)
-    // Without its preview: the link too, and what it needs.
-    assert.ok((await opened(61)).includes(link(61)))
-    assert.match(cardOf(html, 61), /ouvre d&#39;abord l&#39;aperçu/)
-    assert.match(await opened(61), /value="cut"/)
-    assert.match(await opened(62), /Générer Expo[^]*value="publish"/)
-    assert.doesNotMatch(await opened(62), /exp:\/\//)
-    // On its way: the version before stays open, nothing to ask twice.
-    assert.ok((await opened(63)).includes(link(63)))
-    assert.match(cardOf(html, 63), /nouvelle version dans ~3 min/)
-    assert.doesNotMatch(await opened(63), /name="expo"/)
-    assert.match(await opened(63), /Prête dans ~3 min/)
-    assert.match(await opened(64), /Réessayer Expo/)
-    assert.match(await opened(65), /Générer Expo/)
+    assert.match(await opened(60), /value="publish"[^>]*Refaire/)
+    // The server is off: the app is still opened and removed, by itself.
+    const alone = line(cardOf(html, 61))
+    assert.match(alone, /Prête, serveur éteint[^]*value="cut"/)
+    assert.ok(alone.includes(link(61)))
+    // Not made yet, server off: created without starting anything.
     assert.match(
-      await opened(66),
-      /Régénérer Expo <span class="tile-why">en retard</,
+      line(cardOf(html, 62)),
+      /Pas créée[^]*name="expo" value="publish"[^]*Créer/,
     )
+    assert.doesNotMatch(line(cardOf(html, 62)), /exp:\/\/|name="preview"/)
+    // On its way: the version before stays open, nothing to ask twice.
+    assert.ok(cardOf(html, 63).includes(link(63)))
+    assert.match(cardOf(html, 63), /Mise à jour, ~3 min/)
+    assert.doesNotMatch(await opened(63), /name="expo"/)
+    assert.match(cardOf(html, 64), /En échec[^]*Réessayer/)
+    assert.match(cardOf(html, 65), /Pas créée[^]*Créer/)
+    assert.match(cardOf(html, 66), /Prête, en retard/)
     for (const n of [67, 68])
       assert.doesNotMatch(await opened(n), /exp:\/\/|evil/)
     assert.doesNotMatch(await opened(69), /Expo/)
@@ -394,7 +396,7 @@ test('the phone app: open it, publish it again, remove it', async () => {
     assert.match(await opened(62), /Prête dans ~3 min/)
     await post('/pr/capi/60', 'expo=cut')
     const cutting = await opened(60)
-    assert.match(cutting, /Coupure en cours/)
+    assert.match(cutting, /App Expo[^]*Suppression/)
     assert.doesNotMatch(cutting, /exp:\/\//)
     // A setting changed meanwhile keeps the ask.
     await post('/pr/capi/60', 'autoSignIn=off')
@@ -403,13 +405,13 @@ test('the phone app: open it, publish it again, remove it', async () => {
     // A project without a phone app.
     assert.equal((await post('/pr/capi/69', 'expo=publish')).status, 400)
     // No merge token: the links stay, nothing can be asked.
-    await writeIndex([withExpo(61), withExpo(62, { state: 'none', url: '' })], {
+    await writeIndex([withExpo(61), withExpo(64, { state: 'none', url: '' })], {
       enabled: false,
     })
     const off = await page('/app/capi?reglages=capi-pr-61')
     assert.ok(cardOf(off, 61).includes(link(61)))
     assert.doesNotMatch(off, /name="expo"/)
-    assert.match(cardOf(off, 61), /Jeton GitHub à renouveler/)
+    assert.match(cardOf(off, 64), /Jeton GitHub à renouveler/)
   } finally {
     for (const n of [60, 62])
       await rm(join(process.env.PANEL_REQUESTS_DIR, `capi-pr-${n}.json`))
@@ -478,7 +480,7 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
     /class="btn merge" href="\/app\/capi\?merge=capi-pr-14#capi-pr-14"><svg[^>]*>.*?<\/svg>Fusionner/,
   )
   assert.match(cardOf(html, 14), /s-review.*À valider/)
-  // Corriger is behind the three dots.
+  // Corriger is behind the three dots when Fusionner takes the bar.
   const opened = async (n) =>
     cardOf(await page(`/app/capi?reglages=capi-pr-${n}`), n)
   assert.doesNotMatch(cardOf(html, 14), /Corriger/)
@@ -501,7 +503,7 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
   assert.doesNotMatch(cardOf(html, 13), /Fusionner/)
   assert.doesNotMatch(cardOf(html, 13), /class="btn (merge|off)"/)
   assert.match(cardOf(html, 13), /s-ready.*Prête/)
-  assert.match(await opened(13), /Corriger/)
+  assert.match(cardOf(html, 13), /class="card-bar">[^]*Corriger/)
   assert.doesNotMatch(cardOf(html, 13), /merge=capi-pr-13/)
 })
 
@@ -657,21 +659,18 @@ test('previews on demand: every pull request is listed, started and stopped from
   assert.equal(html.match(/<i class="on">/g).length, 2)
   assert.match(html, /aria-label="2 aperçus">2</)
   assert.match(html, />En attente<\/h2>[\s\S]*>Éteints<\/h2>/)
-  // Never opened: its state, its title, « Ouvrir », which starts it.
+  // Never started: its state, its title, « Démarrer ».
   assert.match(cardOf(html, 33), /s-off.*Éteint/)
   assert.match(cardOf(html, 33), /Sans &lt;aperçu&gt;/)
   assert.match(
     cardOf(html, 33),
-    /<button name="preview" value="on" class="btn primary">Ouvrir/,
+    /<button name="preview" value="on" class="btn small primary">.*Démarrer/,
   )
   assert.doesNotMatch(cardOf(html, 33), /\/ouvrir\/|value="off"/)
   // Running, starting or queued: it can be stopped.
   assert.match(
-    cardOf(
-      await (await fetch(base + '/app/capi?reglages=capi-pr-30')).text(),
-      30,
-    ),
-    /name="preview" value="off".*Arrêter/,
+    cardOf(html, 30),
+    /name="preview" value="off".*Arrêter[^]*\/ouvrir\/capi\/30">Ouvrir/,
   )
   assert.match(cardOf(html, 31), /name="preview" value="off".*Arrêter/)
   assert.match(cardOf(html, 32), /En attente d&#39;une place/)
@@ -723,14 +722,14 @@ test('previews on demand: every pull request is listed, started and stopped from
   ).text()
   assert.match(
     cardOf(confirm, 33),
-    /Toutes les places sont prises\. Ouvrir celui-ci met en attente « Title 31 » \(#31\)/,
+    /Toutes les places sont prises\. Démarrer celui-ci met en attente « Title 31 » \(#31\)/,
   )
   assert.match(cardOf(confirm, 33), /<button name="preview" value="on"/)
   await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-30.json'))
   await writeIndex()
 })
 
-test('asleep: « Ouvrir » wakes it, « Fusionner » takes the tested commit', async () => {
+test('asleep: « Démarrer » wakes it, « Fusionner » takes the tested commit', async () => {
   const sha = 'a'.repeat(40)
   const asleep = (n, extra = {}) =>
     preview(n, { state: 'asleep', want: 'off', ...extra })
@@ -764,8 +763,11 @@ test('asleep: « Ouvrir » wakes it, « Fusionner » takes the tested commit', a
   assert.match(html, /aria-label="2 à valider">2</)
   assert.ok(html.indexOf('capi-pr-51"') < html.indexOf('En marche</h2>'))
   assert.ok(html.indexOf('Éteints</h2>') < html.indexOf('id="capi-pr-52"'))
-  assert.match(cardOf(html, 50), /À valider · éteint/)
-  assert.match(cardOf(html, 50), /value="on" class="btn primary">Ouvrir/)
+  assert.match(cardOf(html, 50), /À valider[^]*<h4>Serveur<\/h4><p>Éteint/)
+  assert.match(
+    cardOf(html, 50),
+    /value="on" class="btn small primary">.*Démarrer/,
+  )
   assert.match(cardOf(html, 50), /\?merge=capi-pr-50#capi-pr-50/)
   assert.match(
     cardOf(await page('?merge=capi-pr-50'), 50),
@@ -806,7 +808,7 @@ test('asleep: « Ouvrir » wakes it, « Fusionner » takes the tested commit', a
   await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-14.json'))
   await writeAsleep()
 
-  // An opening of hours ago is over: « Ouvrir » is back, not a wait.
+  // An opening of hours ago is over: « Démarrer » is back, not a wait.
   const ask = (seconds) =>
     writeFile(
       join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-52.json'),

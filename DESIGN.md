@@ -16,7 +16,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 ## Parler
 
 - Français, tutoiement, mots de tous les jours. Une carte porte le titre et la phrase que la pull request donne dans sa section « Aperçu ».
-- Un bouton est un verbe : « Ouvrir », « Tester », « Fusionner », « Corriger », « Arrêter », « Annuler », « Effacer ».
+- Un bouton est un verbe : « Ouvrir », « Tester », « Fusionner », « Corriger », « Démarrer », « Arrêter », « Créer », « Supprimer », « Annuler », « Effacer ».
 - Un état est un mot, avec sa durée quand on la connaît : « À valider », « Prête », « Construction · ~4 min », « Démarrage · ~1 min », « Échec des images », « Suppression ».
 - Un avis est une phrase entière qui dit la conséquence : « Jeton GitHub expiré : la fusion est coupée. »
 - Quand une action manque, dire pourquoi à sa place : « Pas encore à valider : la fusion viendra quand la pull request sera prête. »
@@ -84,22 +84,29 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 
 ## Une carte, de haut en bas
 
-1. Où ça en est : l'état, puis le repère (`#1388 · a1b2c3d`), et seul au bout de la ligne « Arrêter » quand il tourne : un filet et un carré rouge, plein. Sur un téléphone, le commit s'efface.
+1. Où ça en est : l'état, puis le repère (`#1388 · a1b2c3d`).
 2. Ce que c'est : le titre, sa phrase.
-3. Son bandeau, sur fond `fill` : « Ouvrir », « Fusionner » quand c'est à valider (ou son état, grisé), et trois points. Jamais plus de deux boutons avant les trois points.
-4. Derrière les trois points, tout le reste, sous le bandeau : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », l'app dans Expo Go ou son code QR sur un ordinateur, « Corriger »), puis les réglages (connexion et données démo, app Expo).
+3. Une ligne par chose qui se fait à part : **Serveur**, puis **App Expo** si le projet en a une. Le nom, où elle en est en gris dessous, ses boutons au bout. L'une ne lance ni n'arrête jamais l'autre. Un filet `edge` les sépare ; côte à côte à partir de 720 px de carte.
+4. Son bandeau, sur fond `fill` : « Fusionner » quand c'est à valider (ou son état, grisé), « Corriger » sinon, et trois points.
+5. Derrière les trois points, tout le reste, sous le bandeau : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », « Corriger »), puis les réglages (connexion et données démo, refaire l'app Expo).
+
+| Ligne    | Pas encore là                        | Là                                                                                           |
+| -------- | ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Serveur  | « Démarrer », en noir                | « Arrêter » (un filet et un carré rouge), « Ouvrir » en noir                                 |
+| App Expo | « Créer », ou « Réessayer » en échec | « Supprimer », puis « Ouvrir » sur un téléphone ou « Code QR » sur un ordinateur, sur `fill` |
 
 Les cases ont toutes la même taille : quatre par ligne sur un ordinateur, deux sur une tablette, empilées sur un téléphone. Une question ou une raison prend deux places. Ce qui n'a qu'un choix possible n'est pas un réglage : il n'est pas montré.
 
-Demander de fusionner remplace le bandeau par la question. Une carte qu'on ne peut pas ouvrir a un seul bouton, ce qu'elle attend : « Corriger » en échec, « Ouvrir » éteinte (avec « Fusionner » si sa version a été testée), « Arrêter » ou « Retirer » en route.
+Demander de fusionner remplace le bandeau par la question.
 
 ## Les places et les aperçus à la demande
 
-- En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase (« Un aperçu s'éteint seul 2 h après ta dernière ouverture. »).
-- Un aperçu est **éteint** par défaut. « Ouvrir » est le même bouton noir qu'il tourne ou non : éteint, il l'allume, puis l'ouvre dès qu'il répond. Pas de second verbe à apprendre.
-- Éteint et à valider, il garde sa carte pleine, en haut de la liste (« À valider · éteint »). Les autres ont une carte en creux (un filet, pas de fond), comme une place libre, sous « Éteints ».
-- « Arrêter » est en haut d'une carte prête, à côté de son état ; en route, c'est son bouton, et « Retirer » sur une carte qui attend une place.
-- Quand toutes les places sont prises, « Ouvrir » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
+- En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase (« Un serveur s'éteint seul 2 h après ta dernière ouverture. »).
+- Un aperçu est **éteint** par défaut. « Démarrer » allume son serveur et n'ouvre rien ; « Ouvrir » vient quand il répond.
+- Éteint et à valider, il garde sa carte pleine, en haut de la liste (« À valider », et sa ligne dit « Éteint »). Les autres ont une carte en creux (un filet, pas de fond), comme une place libre, sous « Éteints ».
+- « Arrêter » est aussi là en route, et devient « Retirer » sur une carte qui attend une place.
+- Une app Expo dont le serveur est éteint s'ouvre et se supprime quand même ; sa ligne le dit (« Prête, serveur éteint »), sans quoi on ne comprendrait pas qu'elle n'ait pas de données.
+- Quand toutes les places sont prises, « Démarrer » demande d'abord, dans sa ligne, en nommant l'aperçu qui attendra.
 - Les groupes, dans l'ordre : À valider (éteints compris), En marche, En préparation, En échec, En cours de suppression, En attente, Éteints.
 
 ## Mouvement
