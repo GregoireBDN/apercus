@@ -16,7 +16,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 ## Parler
 
 - Français, tutoiement, mots de tous les jours. Une carte porte le titre et la phrase que la pull request donne dans sa section « Aperçu ».
-- Un bouton est un verbe : « Ouvrir », « Tester », « Fusionner », « Corriger », « Lancer », « Arrêter », « Annuler », « Effacer ».
+- Un bouton est un verbe : « Ouvrir », « Tester », « Fusionner », « Corriger », « Arrêter », « Annuler », « Effacer ».
 - Un état est un mot, avec sa durée quand on la connaît : « À valider », « Prête », « Construction · ~4 min », « Démarrage · ~1 min », « Échec des images », « Suppression ».
 - Un avis est une phrase entière qui dit la conséquence : « Jeton GitHub expiré : la fusion est coupée. »
 - Quand une action manque, dire pourquoi à sa place : « Pas encore à valider : la fusion viendra quand la pull request sera prête. »
@@ -68,14 +68,13 @@ Un seul jeu, dessiné pour le panneau et écrit dans la page (`<svg class="ico">
 | liste cochée                                      | « Tester »                                               |
 | branches                                          | « Fusionner »                                            |
 | crayon                                            | « Corriger »                                             |
-| curseurs                                          | « Réglages »                                             |
 | flèche droite                                     | à toi                                                    |
 | coche, sablier, lecture, boucle, croix, corbeille | les états                                                |
 | clé                                               | le jeton de fusion                                       |
 | téléphone                                         | l'app mobile, dans Expo Go                               |
-| trois points                                      | le reste d'une carte, sur un téléphone                   |
+| trois points                                      | le reste d'une carte                                     |
 
-Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le retour et l'ouverture d'une étape, qui ont un `aria-label`.
+Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le retour, l'ouverture d'une étape et le bouton d'un réglage, dont le mot est juste à côté ; ils ont un `aria-label`.
 
 ## Les écrans
 
@@ -85,20 +84,23 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 
 ## Une carte, de haut en bas
 
-1. Où ça en est : l'état à gauche, le repère (`#1388 · a1b2c3d`) à droite.
+1. Où ça en est : l'état, puis le repère (`#1388 · a1b2c3d`), et seul au bout de la ligne « Arrêter » quand il tourne : un filet et un carré rouge, plein. Sur un téléphone, le commit s'efface.
 2. Ce que c'est : le titre, sa phrase.
-3. Son bandeau d'actions, sur fond `fill`, une seule ligne de boutons : « Ouvrir », « Expo » si le projet a une app mobile (ou « Générer Expo »), et, quand c'est à valider, « Fusionner » (ou son état, grisé). « Expo » ouvre Expo Go sur un téléphone, le code QR sur un ordinateur. Au bout, en liens discrets : « Tester », « Corriger », « Réglages », « Arrêter ».
-4. Les réglages, ouverts sous le bandeau par leur lien. « Régénérer » et « Couper » l'app Expo y sont.
+3. Son bandeau, sur fond `fill` : « Ouvrir », « Fusionner » quand c'est à valider (ou son état, grisé), et trois points. Jamais plus de deux boutons avant les trois points.
+4. Derrière les trois points, tout le reste, sous le bandeau : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », l'app dans Expo Go ou son code QR sur un ordinateur, « Corriger »), puis les réglages (connexion et données démo, app Expo).
 
-Sur un téléphone, les boutons font `tap` (44 px), sans icône, et les liens discrets se replient derrière les trois points, sauf « Tester ». À partir de 720 px tout tient sur une ligne. Demander de fusionner remplace le bandeau par la question. Une carte qu'on ne peut pas ouvrir s'arrête à l'étape 2, avec sa jauge ; en échec, son bandeau porte « Corriger » et « GitHub ».
+Les cases ont toutes la même taille : quatre par ligne sur un ordinateur, deux sur une tablette, empilées sur un téléphone. Une question ou une raison prend deux places. Ce qui n'a qu'un choix possible n'est pas un réglage : il n'est pas montré.
+
+Demander de fusionner remplace le bandeau par la question. Une carte qu'on ne peut pas ouvrir a un seul bouton, ce qu'elle attend : « Corriger » en échec, « Ouvrir » éteinte (avec « Fusionner » si sa version a été testée), « Arrêter » ou « Retirer » en route.
 
 ## Les places et les aperçus à la demande
 
-- En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase.
-- Une pull request **sans aperçu** a une carte en creux (un filet, pas de fond), comme une place libre : son état gris, son titre, « Lancer l'aperçu » en bouton discret et « GitHub ». Le noir reste à « Ouvrir ».
-- « Arrêter » est un lien discret au bout du bandeau de toute carte qui tient une place ; « Retirer » sur une carte qui attend une place.
-- Quand toutes les places sont prises, « Lancer » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
-- Les groupes, dans l'ordre : À valider, En préparation, Prêtes, En échec, En cours de suppression, En attente, Sans aperçu.
+- En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase (« Un aperçu s'éteint seul 2 h après ta dernière ouverture. »).
+- Un aperçu est **éteint** par défaut. « Ouvrir » est le même bouton noir qu'il tourne ou non : éteint, il l'allume, puis l'ouvre dès qu'il répond. Pas de second verbe à apprendre.
+- Éteint et à valider, il garde sa carte pleine, en haut de la liste (« À valider · éteint »). Les autres ont une carte en creux (un filet, pas de fond), comme une place libre, sous « Éteints ».
+- « Arrêter » est en haut d'une carte prête, à côté de son état ; en route, c'est son bouton, et « Retirer » sur une carte qui attend une place.
+- Quand toutes les places sont prises, « Ouvrir » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
+- Les groupes, dans l'ordre : À valider (éteints compris), En marche, En préparation, En échec, En cours de suppression, En attente, Éteints.
 
 ## Mouvement
 

@@ -136,7 +136,7 @@ test('the page lists every preview, visual first, titles escaped, no script', as
   assert.ok(html.indexOf('id="capi-pr-12"') < html.indexOf('id="capi-pr-13"'))
   // Those waiting for the owner come first, under their own title.
   assert.ok(html.indexOf('id="capi-pr-14"') < html.indexOf('id="capi-pr-12"'))
-  assert.ok(html.indexOf('À valider</h2>') < html.indexOf('Prêtes</h2>'))
+  assert.ok(html.indexOf('À valider</h2>') < html.indexOf('En marche</h2>'))
   // The apps are tabs, on every page: this one is the current.
   assert.match(
     html,
@@ -176,7 +176,7 @@ test('a setting from the page is written as a request', async () => {
   const closed = cardOf(await page('/app/capi'), 12)
   assert.match(
     closed,
-    /<a class="tool wide" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false">/,
+    /<a class="btn plus" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false"/,
   )
   assert.doesNotMatch(closed, /name="autoSignIn"/)
   const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
@@ -186,13 +186,13 @@ test('a setting from the page is written as a request', async () => {
   )
   assert.match(
     html,
-    /<a class="btn small" href="\/app\/capi\?reset=capi-pr-12#capi-pr-12"/,
+    /<a class="btn small only" href="\/app\/capi\?reset=capi-pr-12#capi-pr-12"/,
   )
   // The confirmation takes the row's place, the settings stay open.
   const asked = cardOf(await page('/app/capi?reset=capi-pr-12'), 12)
   assert.match(
     asked,
-    /<button name="reset" value="confirm" class="btn danger">/,
+    /<button name="reset" value="confirm" class="btn small danger">/,
   )
   assert.match(asked, /name="autoSignIn"/)
 })
@@ -207,21 +207,21 @@ test('on an iPhone, a preview opens in Safari itself, not an in-app view', async
   const html = await (await fetch(base + '/app/capi', iphone)).text()
   assert.match(
     cardOf(html, 14),
-    /href="x-safari-https:\/\/capi-pr-14\.gbodin\.cloud">Ouvrir/,
+    /href="x-safari-https:\/\/apercus\.gbodin\.cloud\/ouvrir\/capi\/14">Ouvrir/,
   )
   const test = await (await fetch(base + '/tester/capi/14', iphone)).text()
   assert.match(
     test,
-    /href="x-safari-https:\/\/capi-pr-14\.gbodin\.cloud\/comptes"/,
+    /href="x-safari-https:\/\/apercus\.gbodin\.cloud\/ouvrir\/capi\/14\?etape=1"/,
   )
   assert.match(
     test,
-    /href="x-safari-https:\/\/capi-pr-14\.gbodin\.cloud">Ouvrir l'aperçu/,
+    /href="x-safari-https:\/\/apercus\.gbodin\.cloud\/ouvrir\/capi\/14">Ouvrir l'aperçu/,
   )
   const desktop = await (await fetch(base + '/app/capi')).text()
   assert.match(
     cardOf(desktop, 14),
-    /href="https:\/\/capi-pr-14\.gbodin\.cloud">Ouvrir/,
+    /href="https:\/\/apercus\.gbodin\.cloud\/ouvrir\/capi\/14">Ouvrir/,
   )
   assert.equal(
     outLink('javascript:x', iphone.headers['user-agent']),
@@ -229,7 +229,7 @@ test('on an iPhone, a preview opens in Safari itself, not an in-app view', async
   )
 })
 
-test('one look only: its name, no choice', async () => {
+test('one look only: not a setting, not shown', async () => {
   await writeFile(
     join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
     JSON.stringify({
@@ -247,9 +247,8 @@ test('one look only: its name, no choice', async () => {
   try {
     const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
     assert.doesNotMatch(html, /name="look"/)
-    assert.match(html, /<span>Apparence<\/span><span class="set-value">Dév</)
-    // Folded, the bar only names the settings.
-    assert.doesNotMatch(cardOf(await page('/app/capi'), 12), /set-value/)
+    assert.match(html, /name="autoSignIn"/)
+    assert.doesNotMatch(html, /Apparence/)
   } finally {
     await writeIndex()
   }
@@ -353,36 +352,38 @@ test('the phone app: open it, publish it again, remove it', async () => {
     const link = (n) => `href="${EXPO.replace('&', '&amp;')}${n}"`
     const opened = async (n) =>
       cardOf(await page(`/app/capi?reglages=capi-pr-${n}`), n)
-    const ready = cardOf(html, 60)
-    assert.ok(ready.includes(`<a class="btn expo-open" ${link(60)}`))
+    // Closed, the bar holds « Ouvrir » and the three dots; the app is behind.
+    assert.doesNotMatch(cardOf(html, 60), /exp:\/\/|name="expo"/)
+    const ready = await opened(60)
+    assert.match(ready, /class="tile expo-open"[^]*Ouvrir dans Expo/)
+    assert.ok(ready.includes(link(60)))
     // A computer cannot open Expo Go: the code to scan.
     assert.match(
       ready,
-      /class="btn expo-scan" href="https:\/\/qr\.expo\.dev\/eas-update\?projectId=/,
+      /class="tile expo-scan"[^]*href="https:\/\/qr\.expo\.dev\/eas-update\?projectId=/,
     )
-    // The rest is one tap away, with the settings.
-    assert.doesNotMatch(ready, /name="expo"/)
-    assert.match(
-      await opened(60),
-      /value="publish"[^]*Régénérer[^]*value="cut"/,
-    )
-    assert.doesNotMatch(ready, /lance d&#39;abord|lance d'abord/)
+    assert.match(ready, /value="publish"[^]*Régénérer[^]*value="cut"/)
+    assert.doesNotMatch(ready, /ouvre d&#39;abord/)
     // Without its preview: the link too, and what it needs.
-    assert.ok(cardOf(html, 61).includes(link(61)))
-    assert.match(cardOf(html, 61), /lance d&#39;abord l&#39;aperçu/)
+    assert.ok((await opened(61)).includes(link(61)))
+    assert.match(cardOf(html, 61), /ouvre d&#39;abord l&#39;aperçu/)
     assert.match(await opened(61), /value="cut"/)
-    assert.match(cardOf(html, 62), /value="publish"[^]*Générer Expo/)
-    assert.doesNotMatch(cardOf(html, 62), /exp:\/\//)
+    assert.match(await opened(62), /Générer Expo[^]*value="publish"/)
+    assert.doesNotMatch(await opened(62), /exp:\/\//)
     // On its way: the version before stays open, nothing to ask twice.
-    assert.ok(cardOf(html, 63).includes(link(63)))
+    assert.ok((await opened(63)).includes(link(63)))
     assert.match(cardOf(html, 63), /nouvelle version dans ~3 min/)
     assert.doesNotMatch(await opened(63), /name="expo"/)
-    assert.match(cardOf(html, 64), /Réessayer Expo/)
-    assert.match(cardOf(html, 65), /Générer Expo/)
-    assert.match(await opened(66), /version précédente/)
+    assert.match(await opened(63), /Prête dans ~3 min/)
+    assert.match(await opened(64), /Réessayer Expo/)
+    assert.match(await opened(65), /Générer Expo/)
+    assert.match(
+      await opened(66),
+      /Régénérer Expo <span class="tile-why">en retard</,
+    )
     for (const n of [67, 68])
-      assert.doesNotMatch(cardOf(html, n), /exp:\/\/|evil/)
-    assert.doesNotMatch(cardOf(html, 69), /Expo/)
+      assert.doesNotMatch(await opened(n), /exp:\/\/|evil/)
+    assert.doesNotMatch(await opened(69), /Expo/)
     assert.ok((await page('/tester/capi/60')).includes(link(60)))
 
     assert.equal((await post('/pr/capi/62', 'expo=publish')).status, 303)
@@ -390,10 +391,10 @@ test('the phone app: open it, publish it again, remove it', async () => {
     assert.equal(asked.expo.do, 'publish')
     assert.match(asked.expo.id, /^[0-9a-f]{12}$/)
     // Shown at once, before the engine sends it.
-    assert.match(cardOf(await page('/app/capi'), 62), /Expo · ~3 min/)
+    assert.match(await opened(62), /Prête dans ~3 min/)
     await post('/pr/capi/60', 'expo=cut')
-    const cutting = cardOf(await page('/app/capi'), 60)
-    assert.match(cutting, /Coupure Expo/)
+    const cutting = await opened(60)
+    assert.match(cutting, /Coupure en cours/)
     assert.doesNotMatch(cutting, /exp:\/\//)
     // A setting changed meanwhile keeps the ask.
     await post('/pr/capi/60', 'autoSignIn=off')
@@ -408,6 +409,7 @@ test('the phone app: open it, publish it again, remove it', async () => {
     const off = await page('/app/capi?reglages=capi-pr-61')
     assert.ok(cardOf(off, 61).includes(link(61)))
     assert.doesNotMatch(off, /name="expo"/)
+    assert.match(cardOf(off, 61), /Jeton GitHub à renouveler/)
   } finally {
     for (const n of [60, 62])
       await rm(join(process.env.PANEL_REQUESTS_DIR, `capi-pr-${n}.json`))
@@ -476,7 +478,13 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
     /class="btn merge" href="\/app\/capi\?merge=capi-pr-14#capi-pr-14"><svg[^>]*>.*?<\/svg>Fusionner/,
   )
   assert.match(cardOf(html, 14), /s-review.*À valider/)
-  assert.ok(cardOf(html, 14).includes(`<a class="tool" href="${THREAD}">`))
+  // Corriger is behind the three dots.
+  const opened = async (n) =>
+    cardOf(await page(`/app/capi?reglages=capi-pr-${n}`), n)
+  assert.doesNotMatch(cardOf(html, 14), /Corriger/)
+  assert.ok(
+    (await opened(14)).includes(`href="${THREAD}" aria-label="Corriger"`),
+  )
   // No tested commit yet (a new one is building): Fusionner greyed out; a link
   // that is not a Claude thread is never shown, the pull request is.
   assert.doesNotMatch(cardOf(html, 15), /merge=capi-pr-15/)
@@ -485,15 +493,15 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
     /<span class="btn off" aria-disabled="true">Nouvelle version/,
   )
   assert.match(
-    cardOf(html, 15),
-    /<a class="tool" href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15"><svg[^>]*>.*?<\/svg>Corriger/,
+    await opened(15),
+    /href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15" aria-label="Corriger"/,
   )
-  assert.doesNotMatch(html, /evil\.example/)
+  assert.doesNotMatch(html + (await opened(15)), /evil\.example/)
   // Not waiting for the owner: no Fusionner, its state says it; Corriger stays.
   assert.doesNotMatch(cardOf(html, 13), /Fusionner/)
   assert.doesNotMatch(cardOf(html, 13), /class="btn (merge|off)"/)
   assert.match(cardOf(html, 13), /s-ready.*Prête/)
-  assert.match(cardOf(html, 13), /Corriger/)
+  assert.match(await opened(13), /Corriger/)
   assert.doesNotMatch(cardOf(html, 13), /merge=capi-pr-13/)
 })
 
@@ -648,17 +656,23 @@ test('previews on demand: every pull request is listed, started and stopped from
   assert.match(html, /<b>2 en marche<\/b> sur 6 places/)
   assert.equal(html.match(/<i class="on">/g).length, 2)
   assert.match(html, /aria-label="2 aperçus">2</)
-  assert.match(html, />En attente<\/h2>[\s\S]*>Sans aperçu<\/h2>/)
-  // No preview: its state, its title, a button that starts it.
-  assert.match(cardOf(html, 33), /s-off.*Sans aperçu/)
+  assert.match(html, />En attente<\/h2>[\s\S]*>Éteints<\/h2>/)
+  // Never opened: its state, its title, « Ouvrir », which starts it.
+  assert.match(cardOf(html, 33), /s-off.*Éteint/)
   assert.match(cardOf(html, 33), /Sans &lt;aperçu&gt;/)
   assert.match(
     cardOf(html, 33),
-    /<button name="preview" value="on" class="btn">.*Lancer l'aperçu/,
+    /<button name="preview" value="on" class="btn primary">Ouvrir/,
   )
-  assert.doesNotMatch(cardOf(html, 33), /Ouvrir <|value="off"/)
+  assert.doesNotMatch(cardOf(html, 33), /\/ouvrir\/|value="off"/)
   // Running, starting or queued: it can be stopped.
-  assert.match(cardOf(html, 30), /name="preview" value="off".*Arrêter/)
+  assert.match(
+    cardOf(
+      await (await fetch(base + '/app/capi?reglages=capi-pr-30')).text(),
+      30,
+    ),
+    /name="preview" value="off".*Arrêter/,
+  )
   assert.match(cardOf(html, 31), /name="preview" value="off".*Arrêter/)
   assert.match(cardOf(html, 32), /En attente d&#39;une place/)
   assert.match(cardOf(html, 32), /name="preview" value="off".*Retirer/)
@@ -709,10 +723,103 @@ test('previews on demand: every pull request is listed, started and stopped from
   ).text()
   assert.match(
     cardOf(confirm, 33),
-    /Toutes les places sont prises\. Lancer celui-ci met en attente « Title 31 » \(#31\)/,
+    /Toutes les places sont prises\. Ouvrir celui-ci met en attente « Title 31 » \(#31\)/,
   )
   assert.match(cardOf(confirm, 33), /<button name="preview" value="on"/)
   await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-30.json'))
+  await writeIndex()
+})
+
+test('asleep: « Ouvrir » wakes it, « Fusionner » takes the tested commit', async () => {
+  const sha = 'a'.repeat(40)
+  const asleep = (n, extra = {}) =>
+    preview(n, { state: 'asleep', want: 'off', ...extra })
+  const slots = { auto: 3, max: 6, last: null, autoStart: 'none' }
+  const writeAsleep = () =>
+    writeFile(
+      join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
+      JSON.stringify({
+        projects: PROJECTS,
+        previews: [
+          asleep(50, { review: true, sha }),
+          asleep(51, { review: true, sha: '' }),
+          asleep(52),
+          preview(53),
+        ],
+        visual: [],
+        mergeToken: { enabled: true, expires: '', expiresSoon: false },
+        slots,
+        sleepAfter: 5400,
+      }),
+    )
+  await writeAsleep()
+  const page = async (query = '') =>
+    (await fetch(`${base}/app/capi${query}`)).text()
+  const cardOf = (html, n) =>
+    html.split(`id="capi-pr-${n}"`)[1].split('</article>')[0]
+  const html = await page()
+  assert.match(html, /<b>1 en marche<\/b> sur 6 places/)
+  assert.match(html, /s'éteint seul 90 min après ta dernière ouverture/)
+  // Those to validate stay on top, off or not.
+  assert.match(html, /aria-label="2 à valider">2</)
+  assert.ok(html.indexOf('capi-pr-51"') < html.indexOf('En marche</h2>'))
+  assert.ok(html.indexOf('Éteints</h2>') < html.indexOf('id="capi-pr-52"'))
+  assert.match(cardOf(html, 50), /À valider · éteint/)
+  assert.match(cardOf(html, 50), /value="on" class="btn primary">Ouvrir/)
+  assert.match(cardOf(html, 50), /\?merge=capi-pr-50#capi-pr-50/)
+  assert.match(
+    cardOf(await page('?merge=capi-pr-50'), 50),
+    new RegExp(`name="merge" value="${sha}"`),
+  )
+  // Never tested as it is now: nothing to merge yet.
+  assert.doesNotMatch(cardOf(html, 51), /merge/)
+  assert.doesNotMatch(cardOf(html, 50), /value="off"/)
+
+  // « Ouvrir » on a running one: the time is written, then the preview.
+  const link = /href="([^"]*)">Ouvrir/.exec(cardOf(html, 53))[1]
+  assert.equal(link, `${ORIGIN}/ouvrir/capi/53`)
+  const go = (path) => fetch(base + path, { redirect: 'manual' })
+  const opened = await go('/ouvrir/capi/53')
+  assert.equal(opened.status, 303)
+  assert.equal(
+    opened.headers.get('location'),
+    'https://capi-pr-53.gbodin.cloud/',
+  )
+  const { want, at } = (await request(53)).preview
+  assert.equal(want, 'on')
+  assert.ok(Math.abs(at - Date.now() / 1000) < 5)
+  // One that sleeps: its card, and nothing is asked.
+  const back = await go('/ouvrir/capi/52')
+  assert.equal(back.headers.get('location'), '/app/capi#capi-pr-52')
+  await assert.rejects(request(52))
+  assert.equal((await go('/ouvrir/capi/999')).status, 404)
+  // A test step: its page on the preview, never another address.
+  await writeIndex()
+  assert.equal(
+    (await go('/ouvrir/capi/14?etape=1')).headers.get('location'),
+    'https://capi-pr-14.gbodin.cloud/comptes',
+  )
+  assert.equal(
+    (await go('/ouvrir/capi/14?etape=//evil.example')).headers.get('location'),
+    'https://capi-pr-14.gbodin.cloud/',
+  )
+  await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-14.json'))
+  await writeAsleep()
+
+  // An opening of hours ago is over: « Ouvrir » is back, not a wait.
+  const ask = (seconds) =>
+    writeFile(
+      join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-52.json'),
+      JSON.stringify({
+        preview: { want: 'on', at: Math.floor(Date.now() / 1000) - seconds },
+      }),
+    )
+  await ask(2)
+  assert.match(cardOf(await page(), 52), /Démarrage demandé/)
+  await ask(7300)
+  assert.match(cardOf(await page(), 52), /value="on"/)
+  for (const n of [52, 53])
+    await rm(join(process.env.PANEL_REQUESTS_DIR, `capi-pr-${n}.json`))
   await writeIndex()
 })
 
@@ -742,7 +849,7 @@ test('each state has its tag; only a ready preview can be opened', async () => {
   )
   assert.match(
     stateTag(preview(1, { updating: true })),
-    /s-wait.*Prête · nouvelle version/,
+    /s-wait.*Prête · mise à jour/,
   )
   assert.match(stateTag(preview(1)), /s-ready.*Prête/)
   assert.match(stateTag(preview(1, { review: true })), /s-review.*À valider/)
@@ -768,19 +875,19 @@ test('each state has its tag; only a ready preview can be opened', async () => {
     /class="meter" role="img" aria-label="0 minute sur 6"/,
   )
   const opens = [
-    ...html.matchAll(/href="https:\/\/capi-pr-(\d+)[^"]*">Ouvrir/g),
+    ...html.matchAll(/href="[^"]*\/ouvrir\/capi\/(\d+)">Ouvrir/g),
   ].map((m) => m[1])
   assert.deepEqual(opens, ['22'])
   await writeIndex()
 })
 
 test('a card with test steps links to its test page; one without does not', async () => {
-  const html = await (await fetch(base + '/app/capi')).text()
+  const opened = (n) => page(`/app/capi?reglages=capi-pr-${n}`)
   assert.match(
-    html,
-    /href="\/tester\/capi\/14"[^>]*><svg[^>]*>.*?<\/svg>Tester <span class="n">2</,
+    await opened(14),
+    /Tester <span class="tile-why">2 étapes<[^]*href="\/tester\/capi\/14"/,
   )
-  assert.doesNotMatch(html, /href="\/tester\/capi\/12"/)
+  assert.doesNotMatch(await opened(12), /href="\/tester\//)
 })
 
 test('the test page: numbered steps, expected result apart, path on the preview, Fusionner', async () => {
@@ -793,7 +900,10 @@ test('the test page: numbered steps, expected result apart, path on the preview,
     html,
     /<p class="step-see"><svg[^>]*>.*?<\/svg><span>la liste tient<\/span><\/p>/,
   )
-  assert.match(html, /href="https:\/\/capi-pr-14\.gbodin\.cloud\/comptes"/)
+  assert.match(
+    html,
+    /href="https:\/\/apercus\.gbodin\.cloud\/ouvrir\/capi\/14\?etape=1"/,
+  )
   assert.match(html, /Budget &lt;b&gt;gras&lt;\/b&gt;/)
   assert.doesNotMatch(html, /javascript:/)
   assert.doesNotMatch(html, /<script/)
@@ -925,7 +1035,10 @@ test('the apps: one tab per project, its logo or its letter, what waits there', 
       html,
       /href="\/app\/capi">\s*<img class="logo" src="\/logos\/capi\.svg"/,
     )
-    assert.match(html, /2 à valider · 2 prêts · 1 en préparation · 1 en échec/)
+    assert.match(
+      html,
+      /2 à valider · 4 en marche · 1 en préparation · 1 en échec/,
+    )
     // Its count: those waiting for the owner, in yellow; else all of them.
     assert.match(html, /<span class="count attn" aria-label="2 à valider">2</)
     assert.match(html, /<span class="count" aria-label="aucun aperçu">0</)
@@ -938,7 +1051,7 @@ test('the apps: one tab per project, its logo or its letter, what waits there', 
     // No valid logo: its letter. Nothing to show: still in the menu.
     assert.match(html, /<span class="logo letter" aria-hidden="true">T</)
     assert.match(html, /Temply &lt;b&gt;/)
-    assert.match(html, /Aucun aperçu/)
+    assert.match(html, /Rien en marche/)
     assert.doesNotMatch(html, /Bad|etc\/x|class="back"|<script>/)
 
     const image = await fetch(base + '/logos/capi.svg')
@@ -981,7 +1094,10 @@ test('two projects: a page each and both on « Tout », the same number never mi
     const all = await page('/')
     assert.match(all, /id="capi-pr-12"/)
     assert.match(all, /id="temply-pr-12"/)
-    assert.match(temply, /href="https:\/\/temply-pr-12\.gbodin\.cloud">Ouvrir/)
+    assert.match(
+      temply,
+      /href="https:\/\/apercus\.gbodin\.cloud\/ouvrir\/temply\/12">Ouvrir/,
+    )
 
     const before = await request(12)
     const res = await post('/pr/temply/12', 'autoSignIn=off')

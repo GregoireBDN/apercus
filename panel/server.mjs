@@ -4,9 +4,9 @@
 // project's previews, those waiting for the owner first. The apps are tabs
 // under the top bar, on every page; /app/<project> has one project's
 // previews. One card each, named in the owner's words (the pull request
-// body's « Aperçu » section): its state, « Ouvrir » and « Tester », merge or
-// fix, and its settings folded into one line (its look, the demo sign-in and
-// fresh demo data). Plain HTML forms: what is open (settings, a
+// body's « Aperçu » section): its state, « Ouvrir », « Fusionner », and the
+// rest behind three dots, one tile each (test, fix, stop, the phone app, the
+// demo sign-in and data). Plain HTML forms: what is open (the tiles, a
 // confirmation) is in the address.
 //
 // Up to date at once: the page's only script (panel.js, served from here)
@@ -21,6 +21,12 @@
 // against its own allow-list and applies it. No Docker socket, secret or
 // database here.
 //
+// Asleep by default: a preview runs only while the owner uses it. « Ouvrir » on
+// one that is off asks the engine to wake it (`preview: { want, at }` in the
+// request file); on one that runs it goes through /ouvrir/<project>/<n>, which
+// writes the time and goes on to the preview: the engine puts it back to sleep
+// `sleepAfter` seconds after the last one.
+//
 // Merge: the card of a pull request waiting for the owner (`review` in the
 // index) has « Fusionner », which confirms the tested commit and writes
 // `merge: { id, sha, client }` to the same request file (`client` is the
@@ -30,8 +36,8 @@
 // comes back in the index. « Corriger » is a plain link to the pull
 // request's Claude thread, or to the pull request. Still no token here.
 //
-// The phone app: a project with one has a line per card, « Expo Go », that
-// opens the pull request's app on the phone, and asks the engine to publish
+// The phone app: a project with one has tiles per card, behind the dots, that
+// open the pull request's app on the phone, and ask the engine to publish
 // or remove it (`expo: { id, do }` in the request file).
 //
 // How to test: /tester/<project>/<n> shows the « À tester » steps of the pull
@@ -362,8 +368,6 @@ const ICONS = {
   merge:
     '<circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="12" r="2"/><path d="M7 8v8M7 9c0 3 3 3 8 3"/>',
   fix: '<path d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"/>',
-  settings:
-    '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
   all: '<path d="M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z"/>',
   right: '<path d="M9 6l6 6-6 6"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
@@ -464,11 +468,13 @@ function tokenNotice(token) {
     : ''
 }
 
-/** The card's link to its test page, when its pull request says how to test. */
-function steps(preview) {
+/** The tile to the card's test page, when its pull request says how to test. */
+function testTile(preview) {
   const count = testSteps(preview).length
   if (!count) return ''
-  return `<a class="tool test" href="/tester/${pathOf(preview)}" aria-label="Comment tester, ${count} étape${count > 1 ? 's' : ''}">${ico('test')}Tester <span class="n">${count}</span></a>`
+  return linkTile('Tester', 'test', `/tester/${pathOf(preview)}`, {
+    more: `${count} étape${count > 1 ? 's' : ''}`,
+  })
 }
 
 // The looks a preview can take, from its project in the index (LOOKS): a short
@@ -507,27 +513,39 @@ const STATES = {
   up: ['ready', 'check', 'Prête'],
   failed: ['bad', 'cross', 'Échec'],
   removing: ['gone', 'trash', 'Suppression'],
-  idle: ['off', 'stop', 'Sans aperçu'],
+  idle: ['off', 'stop', 'Éteint'],
+  asleep: ['off', 'stop', 'Éteint'],
   queued: ['off', 'hourglass', "En attente d'une place"],
   'no-image': ['off', 'cross', "Pas d'images pour ce commit"],
 }
 const TRANSITIONS = new Set(['building', 'starting', 'removing'])
-// No preview: an open pull request the owner can start (`idle`), one that
-// waits for a place (`queued`) or has no images for its commit (`no-image`).
-const WITHOUT = new Set(['idle', 'queued', 'no-image'])
+// Off: a preview that sleeps, its data kept, or was never opened (`idle`).
+// « Ouvrir » starts it.
+const OFF = new Set(['asleep', 'idle'])
+// Not running: off, waiting for a place (`queued`), or without images for its
+// commit (`no-image`).
+const WITHOUT = new Set([...OFF, 'queued', 'no-image'])
 /** Holds one of the server's places: its containers exist, or are coming. */
 const holdsPlace = (preview) =>
   ['up', 'starting', 'failed'].includes(preview.state)
+// The engine takes a request within seconds; one left this long unanswered
+// (seconds) is over: the button comes back.
+const ASK_LOST = 180
 /** A start or a stop asked on the panel that the engine has not done yet. */
 function askPending(preview, request) {
   if (!validAsk(request.preview)) return ''
-  if (request.preview.want === 'on' && preview.state === 'idle') return 'on'
-  if (
-    request.preview.want === 'off' &&
-    !['idle', 'removing'].includes(preview.state)
-  )
-    return 'off'
+  if (request.preview.want === 'on')
+    return OFF.has(preview.state) &&
+      Date.now() / 1000 - request.preview.at < ASK_LOST
+      ? 'on'
+      : ''
+  if (!OFF.has(preview.state) && preview.state !== 'removing') return 'off'
   return ''
+}
+/** How long a preview stays awake (`sleepAfter`, seconds), in words. */
+function awakeFor(index) {
+  const minutes = Math.round((Number(index.sleepAfter) || 7200) / 60)
+  return minutes % 60 ? `${minutes} min` : `${minutes / 60} h`
 }
 /** The places of the server: how many run, of how many, in cells. */
 function places(index, previews) {
@@ -538,16 +556,22 @@ function places(index, previews) {
   const cells = Array.from({ length: max }, (_, i) =>
     i < used ? '<i class="on"></i>' : '<i></i>',
   ).join('')
+  const rule =
+    index.slots.autoStart === 'none'
+      ? `Un aperçu s'éteint seul ${awakeFor(index)} après ta dernière ouverture.`
+      : `Jusqu'à ${auto} démarrent tout seuls, les suivants à ta demande.`
   return `<section class="places" aria-label="Places du serveur">
       <p><b>${used} en marche</b> sur ${max} places</p>
       <div class="meter" aria-hidden="true">${cells}</div>
-      <p class="places-rule">Jusqu'à ${auto} démarrent tout seuls, les suivants à ta demande.</p>
+      <p class="places-rule">${rule}</p>
     </section>`
 }
 const FAILURES = new Set(['failed', 'build-failed'])
-/** Waiting for the owner's answer: running, its pull request ready for review. */
+/** Waiting for the owner's answer: its pull request is ready for review, and
+ * its preview runs or can be opened. */
 const awaitsOwner = (preview) =>
-  preview.state === 'up' && preview.review === true
+  preview.review === true &&
+  (OFF.has(preview.state) || ['up', 'starting'].includes(preview.state))
 
 /** Minutes left while images build, at least one. */
 function buildLeft(preview, now = Date.now()) {
@@ -562,12 +586,13 @@ function buildLeft(preview, now = Date.now()) {
 export function stateTag(preview, now = Date.now()) {
   if (preview.state === 'up') {
     const word = awaitsOwner(preview) ? 'À valider' : 'Prête'
-    if (preview.updating)
-      return tag('wait', 'refresh', `${word} · nouvelle version en route`)
+    if (preview.updating) return tag('wait', 'refresh', `${word} · mise à jour`)
     return awaitsOwner(preview)
       ? tag('review', 'you', word)
       : tag('ready', 'check', word)
   }
+  if (OFF.has(preview.state) && awaitsOwner(preview))
+    return tag('review', 'you', 'À valider · éteint')
   const [tone, icon, text] = STATES[preview.state] ?? STATES.starting
   return preview.state === 'building'
     ? tag(tone, icon, `${text} · ~${buildLeft(preview, now)} min`)
@@ -654,14 +679,25 @@ export function outLink(href, userAgent = '') {
     : href
 }
 
-/** A card's top line: its state on the left, its mark on the right (the pull
- * request's number and the commit it runs, a link to the pull request; on
- * « Tout », its app's logo first). */
-function cardTop(preview, project) {
-  const sha = validSha(preview.sha) ? ` · ${preview.sha.slice(0, 7)}` : ''
+/** « Ouvrir » on a preview that runs: through the panel, which notes the time
+ * (it stays awake from there), then to the preview, or to one of its test
+ * steps (`step`, from 1). */
+const openLink = (preview, userAgent, step) =>
+  outLink(
+    `${ORIGIN}/ouvrir/${pathOf(preview)}${step ? `?etape=${step}` : ''}`,
+    userAgent,
+  )
+
+/** A card's top line: its state, then its mark (the pull request's number and
+ * the commit it runs, a link to the pull request; on « Tout », its app's logo
+ * first), and alone at the end what stops it while it runs. */
+function cardTop(preview, project, stop = '') {
+  const sha = validSha(preview.sha)
+    ? `<span class="sha"> · ${preview.sha.slice(0, 7)}</span>`
+    : ''
   return `<header class="card-top">
       ${stateTag(preview)}
-      <a class="meta" href="${escape(preview.pullUrl)}">${project ? logo(project) : ''}#${preview.number}${sha}</a>
+      <a class="meta" href="${escape(preview.pullUrl)}">${project ? logo(project) : ''}#${preview.number}${sha}</a>${stop}
     </header>`
 }
 
@@ -678,61 +714,77 @@ function cardText(preview, withSummary = true) {
     </div>`
 }
 
-/** A preview that cannot be opened (building, starting, failed, being
- * removed): its state, number and title; minutes gone while it builds, a way
- * out when it failed. */
+/** A preview that does not run (off, building, starting, failed, being
+ * removed): its state, number and title; « Ouvrir » starts one that is off;
+ * minutes gone while it builds, a way out when it failed. */
 function waitingCard(
   preview,
   project,
   request,
-  { confirmStart, last, openSettings, mergeEnabled },
+  { confirmStart, confirmMerge, last, openSettings, mergeEnabled },
 ) {
   const failed = FAILURES.has(preview.state)
-  const without = WITHOUT.has(preview.state)
+  const off = OFF.has(preview.state)
+  // Asleep, it can still be merged as it was tested.
+  const decision =
+    off && preview.sha
+      ? review(preview, request, { confirmMerge, mergeEnabled })
+      : { slot: '' }
+  // In outline, like a free place; one the owner must look at is a full card.
+  const without = WITHOUT.has(preview.state) && !awaitsOwner(preview)
   const ask = askPending(preview, request)
   const action = `/pr/${pathOf(preview)}`
-  const github = `<a class="tool" href="${escape(preview.pullUrl)}">GitHub ${ico('open')}</a>`
   const removing = preview.state === 'removing'
-  const expo = removing ? '' : expoButton(preview, request, mergeEnabled)
-  const row = removing ? '' : expoRow(preview, request, mergeEnabled)
   const open = openSettings && !removing
-  // Stop it, or take it out of the queue: whatever is asked for and not gone.
-  const stop =
-    preview.state !== 'idle' && preview.state !== 'removing' && !ask
-      ? stopTool(preview, preview.state === 'queued' ? 'Retirer' : 'Arrêter')
-      : ''
   let bar = ''
-  if (preview.state === 'idle' && confirmStart && last) {
+  if (decision.confirm) bar = decision.confirm
+  else if (off && confirmStart && last) {
     // Every place taken: starting this one puts another back in the queue.
     bar = `<form method="post" action="${action}" class="card-bar asking">
-      <p>Toutes les places sont prises. Lancer celui-ci met en attente « ${escape(last.title)} » (#${last.number}).</p>
-      <a class="btn" href="${cardLink(preview)}">Annuler</a><button name="preview" value="on" class="btn primary">${ico('play')}Lancer</button>
+      <p>Toutes les places sont prises. Ouvrir celui-ci met en attente « ${escape(last.title)} » (#${last.number}).</p>
+      <a class="btn" href="${cardLink(preview)}">Annuler</a><button name="preview" value="on" class="btn primary">Ouvrir ${ico('open')}</button>
     </form>`
   } else if (!removing) {
-    const main = failed
-      ? `<a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>`
-      : preview.state !== 'idle' || ask
-        ? ''
-        : last
-          ? `<a class="btn" href="${cardLink(preview, 'lancer')}">${ico('play')}Lancer l'aperçu</a>`
-          : `<form method="post" action="${action}" class="bar-form"><button name="preview" value="on" class="btn">${ico('play')}Lancer l'aperçu</button></form>`
-    bar = `<div class="card-bar"><div class="acts">${main}${expo}${moreLink(preview, open, 'btn plus', '')}</div><div class="tools">${stop}${row ? moreLink(preview, open, 'tool wide', 'Réglages') : ''}${github}</div></div>`
+    // What this card waits for: fix it, open it (which starts it), or stop it
+    // (take it out of the queue). The rest is behind the three dots.
+    let main = ''
+    if (failed)
+      main = `<a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>`
+    else if (off && !ask)
+      main =
+        (last
+          ? `<a class="btn primary" href="${cardLink(preview, 'lancer')}">Ouvrir ${ico('open')}</a>`
+          : `<form method="post" action="${action}" class="bar-form"><button name="preview" value="on" class="btn primary">Ouvrir ${ico('open')}</button></form>`) +
+        decision.slot
+    else if (!ask)
+      main = `<form method="post" action="${action}" class="bar-form"><button name="preview" value="off" class="btn">${ico('stop')}${preview.state === 'queued' ? 'Retirer' : 'Arrêter'}</button></form>`
+    bar = `<div class="card-bar">${main}${moreLink(preview, open)}</div>`
   }
   const waits = {
-    on: "Démarrage demandé : moins d'une minute.",
+    on: 'Démarrage demandé…',
     off: 'Arrêt demandé…',
   }[ask]
   return `
   <article class="card${preview.state === 'removing' ? ' gone' : ''}${without ? ' without' : ''}${open ? ' open' : ''}" id="${keyOf(preview)}">
     <div class="card-main">
     ${cardTop(preview, project)}
-    ${cardText(preview, false)}
+    ${cardText(preview, awaitsOwner(preview))}
+    ${decision.outcome ?? ''}
     ${preview.state === 'building' ? meter(preview) : ''}
     ${removing ? '' : expoNote(preview, request)}
     ${waits ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${waits}</p>` : ''}
     </div>
     ${bar}
-    ${open && row ? `<section class="settings" aria-label="Réglages">${row}</section>` : ''}
+    ${
+      open
+        ? `<section class="settings" aria-label="Actions et réglages">
+      ${failed && !ask ? stopTile(preview) : ''}
+      ${expoOpenTile(preview, request)}
+      ${expoTiles(preview, request, mergeEnabled)}
+      ${linkTile('Voir sur GitHub', 'open', escape(preview.pullUrl))}
+    </section>`
+        : ''
+    }
   </article>`
 }
 
@@ -762,22 +814,6 @@ function expoLeft(app) {
 }
 const expoUrl = (app) => (app.state === 'cutting' ? '' : app.url)
 
-/**
- * The phone app's button, in a card's bar: it opens Expo Go on a phone, and
- * the code to scan on a computer, whose browser cannot. Without a version it
- * asks for one (`canAsk`: the token works), or says that one is on its way.
- */
-function expoButton(preview, request, canAsk) {
-  const app = expoState(preview, request)
-  if (!app) return ''
-  if (expoUrl(app))
-    return `<a class="btn expo-open" href="${escape(app.url)}" aria-label="Ouvrir dans Expo Go">${ico('phone')}Expo</a><a class="btn expo-scan" href="${escape(app.qr)}" target="_blank" rel="noreferrer" aria-label="Code QR pour Expo Go">${ico('phone')}Expo · code QR</a>`
-  if (expoBusy(app))
-    return `<span class="btn off" aria-disabled="true">${app.state === 'cutting' ? 'Coupure Expo' : `Expo · ~${expoLeft(app)} min`}</span>`
-  if (!canAsk) return ''
-  return `<form method="post" action="/pr/${pathOf(preview)}" class="bar-form"><button name="expo" value="publish" class="btn">${ico('phone')}${app.state === 'failed' ? 'Réessayer Expo' : 'Générer Expo'}</button></form>`
-}
-
 /** What the button cannot say: a newer version on its way or failed, or the
  * preview the app needs that does not run. */
 function expoNote(preview, request) {
@@ -794,73 +830,133 @@ function expoNote(preview, request) {
       `Expo : nouvelle version dans ~${expoLeft(app)} min.`,
     )
   if (app.needsPreview && preview.state !== 'up')
-    return line('off', 'phone', "Pour l'app Expo, lance d'abord l'aperçu.")
+    return line('off', 'phone', "Pour l'app Expo, ouvre d'abord l'aperçu.")
   return ''
 }
 
-/** Its row in the open part of a card: which version, « Régénérer » and
- * « Couper ». */
-function expoRow(preview, request, canAsk) {
-  const app = expoState(preview, request)
-  if (!app || !expoUrl(app)) return ''
-  const ask = (what, name, text) =>
-    `<button name="expo" value="${what}" class="tool">${ico(name)}${text}</button>`
-  return `<form method="post" action="/pr/${pathOf(preview)}" class="set-row expo-row">
-        <span>App Expo${app.commit ? ` <code>${app.commit}</code>` : ''}${app.behind ? ' · version précédente' : ''}</span>
-        ${canAsk && !expoBusy(app) ? `<span class="expo-tools">${ask('publish', 'refresh', 'Régénérer')}${ask('cut', 'cross', 'Couper')}</span>` : ''}
-      </form>`
+/** One action or setting, in its own tile: its name, its control at its end.
+ * `form` makes the tile a form posting to that address. */
+const tile = (name, control, { form = '', cls = '' } = {}) => {
+  const inside = `<h4>${name}</h4><div class="tile-ctl">${control}</div>`
+  return form
+    ? `<form method="post" action="${form}" class="tile${cls}">${inside}</form>`
+    : `<div class="tile${cls}">${inside}</div>`
 }
 
-/** The link that opens the rest of a card: « Réglages » among the tools on a
- * wide screen, three dots at the end of the buttons on a phone. */
-const moreLink = (preview, open, cls, text) =>
-  `<a class="${cls}" href="${cardLink(preview, open ? '' : 'reglages')}" aria-expanded="${open}"${text ? '' : ' aria-label="Plus"'}>${ico(text ? 'settings' : 'more')}${text}</a>`
+/** A tile that opens something, or posts one value: the tile's words are the
+ * button's, which holds its icon alone. `more` is a detail in grey. */
+const named = (name, more) =>
+  more ? `${name} <span class="tile-why">${more}</span>` : name
+const linkTile = (name, icon, href, { more, cls, out } = {}) =>
+  tile(
+    named(name, more),
+    `<a class="btn small only" href="${href}"${out ? ' target="_blank" rel="noreferrer"' : ''} aria-label="${name}">${ico(icon)}</a>`,
+    { cls },
+  )
+const askTile = (preview, field, value, name, icon, more) =>
+  tile(
+    named(name, more),
+    `<button name="${field}" value="${value}" class="btn small only" aria-label="${name}">${ico(icon)}</button>`,
+    { form: `/pr/${pathOf(preview)}` },
+  )
+/** « Arrêter » puts the preview to sleep: its data stays, its place is free. */
+const stopTile = (preview) =>
+  askTile(preview, 'preview', 'off', "Arrêter l'aperçu", 'stop')
 
-/** « Arrêter »: a quiet button of the bar, which frees the preview's place. */
-const stopTool = (preview, word) =>
-  `<form method="post" action="/pr/${pathOf(preview)}" class="tool-form"><button name="preview" value="off" class="tool">${ico('stop')}${word}</button></form>`
+/** The same, in a running card's top line, beside its state. */
+const stopButton = (preview) =>
+  `<form method="post" action="/pr/${pathOf(preview)}" class="bar-form"><button name="preview" value="off" class="btn stop">${ico('stop')}Arrêter</button></form>`
 
-/** The settings of a card, open: one named row each. Its look (a choice when
- * its project offers several), the demo sign-in, fresh demo data (confirmed
- * first). */
+/** The phone app: it opens Expo Go on a phone, and the code to scan on a
+ * computer, whose browser cannot (panel.css shows one of the two). */
+function expoOpenTile(preview, request) {
+  const app = expoState(preview, request)
+  if (!app || !expoUrl(app)) return ''
+  return (
+    linkTile('Ouvrir dans Expo', 'phone', escape(app.url), {
+      cls: ' expo-open',
+    }) +
+    linkTile('Code QR Expo', 'phone', escape(app.qr), {
+      cls: ' expo-scan',
+      out: true,
+    })
+  )
+}
+
+/** What can be asked of the phone app: publish it (again), cut it, or why
+ * nothing can (`canAsk`: the token works). */
+function expoTiles(preview, request, canAsk) {
+  const app = expoState(preview, request)
+  if (!app) return ''
+  const why = (text) =>
+    tile('App Expo', `<span class="tile-why">${text}</span>`, {
+      cls: ' double',
+    })
+  if (app.state === 'cutting') return why('Coupure en cours')
+  if (expoBusy(app)) return why(`Prête dans ~${expoLeft(app)} min`)
+  if (!canAsk) return why('Jeton GitHub à renouveler')
+  const publish = (name, more) =>
+    askTile(preview, 'expo', 'publish', name, 'refresh', more)
+  if (!expoUrl(app))
+    return publish(app.state === 'failed' ? 'Réessayer Expo' : 'Générer Expo')
+  return (
+    publish('Régénérer Expo', app.behind ? 'en retard' : '') +
+    askTile(preview, 'expo', 'cut', 'Couper Expo', 'cross')
+  )
+}
+
+/** The three dots at the end of a card's bar: they open the rest of it. */
+const moreLink = (preview, open) =>
+  `<a class="btn plus" href="${cardLink(preview, open ? '' : 'reglages')}" aria-expanded="${open}" aria-label="Plus d'actions">${ico('more')}</a>`
+
+/** The rest of a card, open: one tile each. What it can do first (`actions`),
+ * then its settings: the demo sign-in, fresh demo data (confirmed first, in
+ * its tile), the phone app (`expo`), and the look when its project offers
+ * several: one alone is not a setting. */
 function settings(
   preview,
-  { action, looks, chosen, auto, confirmReset, extra },
+  { action, looks, chosen, auto, confirmReset, actions, expo },
 ) {
+  const choices = looks
+    .map(
+      (l) =>
+        `<button name="look" value="${escape(l.value)}" aria-pressed="${l === chosen}">${escape(l.label)}</button>`,
+    )
+    .join('')
   const look =
-    looks.length < 2
-      ? `<span class="set-value">${escape(chosen?.label ?? '')}</span>`
-      : `<form method="post" action="${action}" class="seg">${looks
-          .map(
-            (l) =>
-              `<button name="look" value="${escape(l.value)}" aria-pressed="${l === chosen}">${escape(l.label)}</button>`,
-          )
-          .join('')}</form>`
-  return `<section class="settings" aria-label="Réglages">
-      ${extra}
-      ${chosen ? `<div class="set-row"><span>Apparence</span>${look}</div>` : ''}
-      <form method="post" action="${action}" class="set-row">
-        <span>Connexion démo automatique</span>
-        <button name="autoSignIn" value="${auto ? 'off' : 'on'}" class="switch" aria-pressed="${auto}" aria-label="Connexion automatique au compte démo"><span></span></button>
-      </form>
-      ${
-        confirmReset
-          ? `<form method="post" action="${action}" class="confirm">
-        <p>Effacer les données démo de cet aperçu et les recharger ?</p>
-        <div class="row"><a class="btn" href="${cardLink(preview, 'reglages')}">Annuler</a><button name="reset" value="confirm" class="btn danger">${ico('refresh')}Effacer</button></div>
-      </form>`
-          : `<div class="set-row"><span>Données démo</span><a class="btn small" href="${cardLink(preview, 'reset')}">${ico('refresh')}Remettre à neuf</a></div>`
-      }
+    chosen && looks.length > 1
+      ? tile('Apparence', `<div class="seg">${choices}</div>`, {
+          form: action,
+          cls: ' double',
+        })
+      : ''
+  const signIn = tile(
+    'Connexion démo',
+    `<button name="autoSignIn" value="${auto ? 'off' : 'on'}" class="switch" aria-pressed="${auto}" aria-label="Connexion automatique au compte démo"><span></span></button>`,
+    { form: action },
+  )
+  const data = confirmReset
+    ? tile(
+        'Effacer et recharger la démo&nbsp;?',
+        `<a class="btn small" href="${cardLink(preview, 'reglages')}">Annuler</a><button name="reset" value="confirm" class="btn small danger">Effacer</button>`,
+        { form: action, cls: ' double' },
+      )
+    : linkTile('Recharger la démo', 'refresh', cardLink(preview, 'reset'))
+  return `<section class="settings" aria-label="Actions et réglages">
+      ${actions}
+      ${signIn}
+      ${data}
+      ${expo}
+      ${look}
     </section>`
 }
 
-// A card that can be opened: what it is on top (.card-main), then its bar of
-// actions (.card-bar). Only what opens or decides is a button, on one line:
-// « Ouvrir », « Expo » and, when it is to validate, « Fusionner ». The rest
-// are quiet links at the end of the bar: how to test, fix, settings, stop. On
-// a phone they are folded behind the three dots, but for « Tester ». The settings open under the bar
-// through the address (?reglages=), like a confirmation, so they also work
-// without the script.
+// A card that can be opened: what it is on top (.card-main), then its bar
+// (.card-bar): « Ouvrir », « Fusionner » when it is to validate, and three
+// dots. Behind them, under the bar, one tile each: how to test, the phone app,
+// fix, then the settings. « Arrêter » is in the top line, beside the state it
+// changes. The tiles open through the address (?reglages=), like a
+// confirmation, so they also work without the script.
 function card(
   preview,
   request,
@@ -879,6 +975,7 @@ function card(
   if (preview.state !== 'up')
     return waitingCard(preview, project, request, {
       confirmStart,
+      confirmMerge,
       last,
       openSettings,
       mergeEnabled,
@@ -896,7 +993,7 @@ function card(
   return `
   <article class="card${open ? ' open' : ''}" id="${keyOf(preview)}">
     <div class="card-main">
-    ${cardTop(preview, project)}
+    ${cardTop(preview, project, stopping ? '' : stopButton(preview))}
     ${cardText(preview)}
     ${decision.outcome ?? ''}
     ${expoNote(preview, request)}
@@ -905,18 +1002,9 @@ function card(
     ${
       decision.confirm ??
       `<div class="card-bar">
-      <div class="acts">
-        <a class="btn primary" href="${escape(outLink(preview.url, userAgent))}">Ouvrir ${ico('open')}</a>
-        ${expoButton(preview, request, mergeEnabled)}
-        ${decision.slot}
-        ${moreLink(preview, open, 'btn plus', '')}
-      </div>
-      <div class="tools">
-        ${steps(preview)}
-        <a class="tool" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>
-        ${moreLink(preview, open, 'tool wide', 'Réglages')}
-        ${stopping ? '' : stopTool(preview, 'Arrêter')}
-      </div>
+      <a class="btn primary open" href="${escape(openLink(preview, userAgent))}">Ouvrir ${ico('open')}</a>
+      ${decision.slot}
+      ${moreLink(preview, open)}
     </div>`
     }
     ${
@@ -927,7 +1015,12 @@ function card(
             chosen,
             auto,
             confirmReset,
-            extra: expoRow(preview, request, mergeEnabled),
+            actions: [
+              testTile(preview),
+              expoOpenTile(preview, request),
+              linkTile('Corriger', 'fix', escape(fixLink(preview))),
+            ].join(''),
+            expo: expoTiles(preview, request, mergeEnabled),
           })
         : ''
     }
@@ -940,7 +1033,6 @@ export async function renderTestPage(project, n, userAgent = '') {
   const preview = findPreview(index, project, n)
   if (!preview) return null
   const list = testSteps(preview)
-  const base = String(preview.url).replace(/\/$/, '')
   const items = list.map(
     (step, i) => `
     <li class="step">
@@ -949,7 +1041,7 @@ export async function renderTestPage(project, n, userAgent = '') {
         <p class="step-do">${escape(step.action)}</p>
         ${step.expect ? `<p class="step-see">${ico('check')}<span>${escape(step.expect)}</span></p>` : ''}
       </div>
-      ${step.path ? `<a class="step-go" href="${escape(outLink(base + step.path, userAgent))}" aria-label="Ouvrir ${escape(step.path)} sur l'aperçu">${ico('open')}</a>` : ''}
+      ${step.path ? `<a class="step-go" href="${escape(openLink(preview, userAgent, i + 1))}" aria-label="Ouvrir ${escape(step.path)} sur l'aperçu">${ico('open')}</a>` : ''}
     </li>`,
   )
   const canMerge =
@@ -987,7 +1079,7 @@ ${HEAD_ICONS}
           )
     }
     <div class="dock"><div class="row ${canMerge ? 'lead' : 'one'}">
-      <a class="btn primary" href="${escape(outLink(preview.url, userAgent))}">Ouvrir l'aperçu ${ico('open')}</a>
+      <a class="btn primary" href="${escape(openLink(preview, userAgent))}">Ouvrir l'aperçu ${ico('open')}</a>
       ${canMerge ? `<a class="btn merge" href="${cardLink(preview, 'merge')}">${ico('merge')}Fusionner</a>` : ''}
     </div>${app?.url && !['cutting', 'cut'].includes(app.state) ? `<a class="btn dock-expo expo-open" href="${escape(app.url)}">${ico('phone')}Ouvrir dans Expo</a>` : ''}</div>
   </main>
@@ -1032,16 +1124,16 @@ const logo = (project) =>
 function projectStatus(previews) {
   const count = (test) => previews.filter(test).length
   const review = count(awaitsOwner)
-  const ready = count((p) => p.state === 'up') - review
+  const running = count((p) => p.state === 'up')
   const coming = count((p) => ['building', 'starting'].includes(p.state))
   const failed = count((p) => FAILURES.has(p.state))
   const words = [
     review && `${review} à valider`,
-    ready && `${ready} prêt${ready > 1 ? 's' : ''}`,
+    running && `${running} en marche`,
     coming && `${coming} en préparation`,
     failed && `${failed} en échec`,
   ].filter(Boolean)
-  return words.length ? words.join(' · ') : 'Aucun aperçu'
+  return words.length ? words.join(' · ') : 'Rien en marche'
 }
 
 /** One tab of the apps: its picture, its name, what waits there (in words on
@@ -1094,12 +1186,12 @@ const empty = (title, text) =>
 // first) is kept inside each group.
 const GROUPS = [
   ['À valider', awaitsOwner],
-  ['En préparation', (p) => ['building', 'starting'].includes(p.state)],
-  ['Prêtes', (p) => p.state === 'up' && !awaitsOwner(p)],
+  ['En marche', (p) => ['up', 'starting'].includes(p.state) && !awaitsOwner(p)],
+  ['En préparation', (p) => p.state === 'building'],
   ['En échec', (p) => FAILURES.has(p.state)],
   ['En cours de suppression', (p) => p.state === 'removing'],
   ['En attente', (p) => p.state === 'queued' || p.state === 'no-image'],
-  ['Sans aperçu', (p) => p.state === 'idle'],
+  ['Éteints', (p) => OFF.has(p.state) && !awaitsOwner(p)],
 ]
 
 /** One page of the panel: the top bar, the apps, then the list. Its script
@@ -1315,11 +1407,19 @@ function listen(req, res) {
     }
   })
   if (!watch) {
+    // Looked at now too: a change of the first second is told as well.
     seen = null
+    beat().catch(() => {})
     watch = setInterval(() => beat().catch(() => {}), 1000)
     watch.unref()
   }
 }
+
+/** The looks its project offers, by value. */
+const looksIn = (index, preview) =>
+  looksOf(index.projects?.find((p) => p?.name === preview.project)).map(
+    (l) => l.value,
+  )
 
 async function readForm(req) {
   const chunks = []
@@ -1429,6 +1529,28 @@ export async function handle(req, res) {
         'application/json',
       )
     }
+    // « Ouvrir » on a preview that runs: the time is written, then the preview.
+    // One that went to sleep meanwhile: its card, where it can be woken.
+    const opened = /^\/ouvrir\/([^/]+)\/([^/]+)$/.exec(url.pathname)
+    if (req.method === 'GET' && opened) {
+      const index = await readIndex()
+      const preview = findPreview(index, opened[1], opened[2])
+      if (!preview) return send(res, 404, 'Not found', 'text/plain')
+      if (preview.state !== 'up')
+        return send(res, 303, '', 'text/plain', {
+          Location: cardLink(preview),
+        })
+      const next = nextRequest(
+        await readRequest(preview),
+        new URLSearchParams('preview=on'),
+        { looks: looksIn(index, preview) },
+      )
+      await writeRequest(preview, next)
+      const step = testSteps(preview)[Number(url.searchParams.get('etape')) - 1]
+      return send(res, 303, '', 'text/plain', {
+        Location: String(preview.url).replace(/\/$/, '') + (step?.path || '/'),
+      })
+    }
     const match = /^\/pr\/([^/]+)\/([^/]+)$/.exec(url.pathname)
     if (req.method === 'POST' && match) {
       // Same-origin forms only: a page elsewhere in the browser can't post here.
@@ -1463,9 +1585,7 @@ export async function handle(req, res) {
       const next = nextRequest(await readRequest(preview), form, {
         preview,
         client: form.has('merge') ? await clientAddress(req) : null,
-        looks: looksOf(
-          index.projects?.find((p) => p?.name === preview.project),
-        ).map((l) => l.value),
+        looks: looksIn(index, preview),
       })
       if (!next) return send(res, 400, 'Bad Request', 'text/plain')
       await writeRequest(preview, next)

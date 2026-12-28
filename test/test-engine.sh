@@ -148,7 +148,7 @@ panel=$(cd "$here/../panel" && pwd)
 projects=$work/projects
 mkdir -p "$work/pulls" "$work/runs"
 export PREVIEW_GITHUB_RAW=$raw APERCUS_PROJECTS=$projects PREVIEW_COMPOSE_POLICY=$here/../lib/check-compose-policy.sh
-# As before previews on demand: every recent pull request starts by itself.
+# Every recent pull request starts by itself, but where a test says otherwise.
 export PREVIEW_AUTO_START=all
 export PREVIEW_PULLS_DIR=$work/pulls PREVIEW_RUNS_DIR=$work/runs HEALTH_RETRIES=2 HEALTH_INTERVAL=0
 
@@ -535,38 +535,127 @@ reset
 ask() { echo "{\"preview\": {\"want\": \"$2\", \"at\": $3}}" >"$srv/requests/capi-pr-$1.json"; }
 wants() { index "[(p[\"number\"], p[\"state\"], p[\"want\"]) for p in sorted(d[\"previews\"], key=lambda p: p[\"number\"])]"; }
 mkdir -p "$srv/requests"
+NOW=$(date +%s)
 pulls 101:5 102:6:::à-valider 103:20000
 for n in 101 102 103 104 105 106 107; do image $n; done
 PREVIEW_AUTO_START=review run sync
 check "102 (à valider) is up; 101 and the old 103 are listed, idle" '[[ $(wants) == "[(101, '"'"'idle'"'"', '"'"''"'"'), (102, '"'"'up'"'"', '"'"'auto'"'"'), (103, '"'"'idle'"'"', '"'"''"'"')]" ]]'
 check "index: three by themselves, six in all" '[[ $(index "(d[\"slots\"][\"auto\"], d[\"slots\"][\"max\"], d[\"slots\"][\"last\"])") == "(3, 6, None)" ]]'
-ask 101 on 1000
-ask 103 on 2000
+ask 101 on $((NOW - 6000))
+ask 103 on $((NOW - 5000))
 PREVIEW_AUTO_START=review run sync
 check "asked on the panel: 101 and the old 103 start" '[[ $(wants) == "[(101, '"'"'up'"'"', '"'"'on'"'"'), (102, '"'"'up'"'"', '"'"'auto'"'"'), (103, '"'"'up'"'"', '"'"'on'"'"')]" ]]'
 check "the ask is no unknown setting" '! grep -q "ignored" "$work/out"'
 pulls 101:5 102:6:::à-valider 103:20000 104:1 105:2:::à-valider
-ask 104 on 3000
+ask 104 on $((NOW - 4000))
 : >"$state/calls"
 PREVIEW_AUTO_START=review run sync
 check "a fourth asked goes past three; 102 stays; 105 waits for a place" '[[ $(wants) == "[(101, '"'"'up'"'"', '"'"'on'"'"'), (102, '"'"'up'"'"', '"'"'auto'"'"'), (103, '"'"'up'"'"', '"'"'on'"'"'), (104, '"'"'up'"'"', '"'"'on'"'"'), (105, '"'"'queued'"'"', '"'"'auto'"'"')]" ]] && ! grep -q down "$state/calls"'
-ask 102 off 4000
+ask 102 off $((NOW - 3000))
 PREVIEW_AUTO_START=review run sync
-check "stopped on the panel: 102 goes and stays off, its volume too" '[[ $(index "[(p[\"state\"], p[\"want\"]) for p in d[\"previews\"] if p[\"number\"] == 102]") == "[('"'"'idle'"'"', '"'"'off'"'"')]" && ! -e $srv/capi/pr-102 ]] && grep -qx "capi-pr-102 down" "$state/calls"'
+check "stopped on the panel: 102 sleeps and stays so, its data kept" '[[ $(index "[(p[\"state\"], p[\"want\"]) for p in d[\"previews\"] if p[\"number\"] == 102]") == "[('"'"'asleep'"'"', '"'"'off'"'"')]" && -d $srv/capi/pr-102 ]] && grep -qx "capi-pr-102 stop" "$state/calls" && ! grep -q "capi-pr-102 down" "$state/calls"'
 check "still three asked running: 105 keeps waiting" '[[ $(index "[p[\"state\"] for p in d[\"previews\"] if p[\"number\"] == 105]") == "['"'"'queued'"'"']" ]]'
-ask 104 off 5000
+ask 104 off $((NOW - 2000))
 PREVIEW_AUTO_START=review run sync
-check "a place freed: 105 starts by itself" '[[ $(index "[p[\"state\"] for p in d[\"previews\"] if p[\"number\"] == 105]") == "['"'"'up'"'"']" && ! -e $srv/capi/pr-104 ]]'
+check "a place freed: 105 starts by itself" '[[ $(index "[p[\"state\"] for p in d[\"previews\"] if p[\"number\"] == 105]") == "['"'"'up'"'"']" && -e $srv/capi/pr-104/.asleep ]]'
 pulls 101:5 103:20000 105:2:::à-valider 106:1 107:1
-ask 106 on 6000
-ask 107 on 7000
+ask 106 on $((NOW - 1000))
+ask 107 on $((NOW - 500))
 MAX_RUNNING=4 PREVIEW_AUTO_START=review run sync
 check "the ceiling: the asked ones first, what started by itself gives its place" '[[ $(wants) == "[(101, '"'"'up'"'"', '"'"'on'"'"'), (103, '"'"'up'"'"', '"'"'on'"'"'), (105, '"'"'queued'"'"', '"'"'auto'"'"'), (106, '"'"'up'"'"', '"'"'on'"'"'), (107, '"'"'up'"'"', '"'"'on'"'"')]" ]]'
 check "index: the oldest ask is the next to give its place" '[[ $(index "d[\"slots\"][\"last\"]") == "{'"'"'project'"'"': '"'"'capi'"'"', '"'"'number'"'"': 101}" ]]'
 echo '{"preview": {"want": "on", "at": "soon"}}' >"$srv/requests/capi-pr-105.json"
 ask 107 maybe 8000
 MAX_RUNNING=4 PREVIEW_AUTO_START=review run sync
-check "an ask that is not on or off with its time asks nothing" '[[ $(index "[(p[\"number\"], p[\"want\"]) for p in d[\"previews\"] if p[\"number\"] in (105, 107)]") == "[(105, '"'"'auto'"'"'), (107, '"'"''"'"')]" && ! -e $srv/capi/pr-107 ]]'
+check "an ask that is not on or off with its time asks nothing" '[[ $(index "[(p[\"number\"], p[\"want\"]) for p in d[\"previews\"] if p[\"number\"] in (105, 107)]") == "[(105, '"'"'auto'"'"'), (107, '"'"''"'"')]" && -e $srv/capi/pr-107/.asleep ]]'
+
+echo "# asleep by default: a preview runs only when the owner opens it"
+reset
+export PREVIEW_AUTO_START=none
+settled() { grep -v " exec" "$state/calls" | tr '\n' ' '; }
+pulls 110:5:::visuel 111:5
+image 110
+image 111
+run sync
+check "even one to validate waits for him" '[[ $(state_of 110) == idle && $(state_of 111) == idle && -z "$(calls)" ]]'
+check "index: nothing starts by itself, two hours awake" '[[ $(index "(d[\"slots\"][\"autoStart\"], d[\"sleepAfter\"])") == "('"'"'none'"'"', 7200)" ]]'
+ask 110 on "$(date +%s)"
+run apply
+check "opened: apply deploys it, without waiting for the timer" '[[ $(state_of 110) == up ]] && grep -qx "capi-pr-110 pull" "$state/calls"'
+: >"$state/calls"
+run apply
+check "opened again while it runs: nothing to do" '[[ -z "$(calls)" ]]'
+ask 110 off "$(date +%s)"
+run apply
+check "stopped: apply only stops its containers" '[[ $(state_of 110) == asleep && "$(settled)" == "capi-pr-110 stop " ]]'
+check "its commit stays known: it can be merged as it was tested" '[[ $(index "[p[\"sha\"] for p in d[\"previews\"] if p[\"number\"] == 110][0]") == "$(sha 110)" ]]'
+run sync
+run sync
+check "it sleeps on, its images kept" '[[ $(state_of 110) == asleep && "$(settled)" == "capi-pr-110 stop " ]] && grep -q "capi-api:pr-110-aaaaaaa" "$state/local"'
+echo "{\"autoSignIn\": false, \"preview\": {\"want\": \"on\", \"at\": $(date +%s)}}" >"$srv/requests/capi-pr-110.json"
+: >"$state/calls"
+run apply
+check "opened again: only started, on the settings asked meanwhile" '[[ $(state_of 110) == up && "$(settled)" == "capi-pr-110 up " ]] && grep -qx PREVIEW_AUTO_SIGN_IN=false "$srv/capi/pr-110/.env"'
+: >"$state/calls"
+ask 110 on $(($(date +%s) - 7300))
+run sync
+check "two hours after the last opening it goes to sleep" '[[ $(state_of 110) == asleep && "$(settled)" == "capi-pr-110 stop " && $(index "[p[\"want\"] for p in d[\"previews\"] if p[\"number\"] == 110]") == "['"'"''"'"']" ]]'
+
+echo "# asleep, then a new commit, a wake that fails, a closed pull request"
+pulls 110:1::b:visuel 111:5
+: >"$state/calls"
+run sync
+check "a new commit does not wake it" '[[ $(state_of 110) == asleep && -z "$(calls)" ]]'
+ask 110 on "$(date +%s)"
+run apply
+check "opened before the new images: the version it had" '[[ $(state_of 110) == up && "$(settled)" == "capi-pr-110 up " ]]'
+image 110 b
+ask 110 off "$(date +%s)"
+run apply
+ask 110 on "$(date +%s)"
+: >"$state/calls"
+run apply
+check "opened with them: the new version, its data migrated, not seeded again" 'grep -qx CAPI_VERSION=pr-110-bbbbbbb "$srv/capi/pr-110/.env" && grep -q "run dist/database/migrate.js" "$state/calls" && ! grep -q -e --reset -e down "$state/calls" && [[ $(state_of 110) == up ]]'
+ask 110 off "$(date +%s)"
+run apply
+ask 110 on "$(date +%s)"
+echo "capi-pr-110 up" >"$state/fail"
+: >"$state/calls"
+run apply || true
+check "one that does not come back is deployed again, then says it failed" '[[ $(state_of 110) == failed ]] && grep -qx "capi-pr-110 pull" "$state/calls"'
+rm "$state/fail"
+ask 110 off "$(date +%s)"
+run apply
+check "a failed one stopped: asleep, its failure forgotten" '[[ $(state_of 110) == asleep && ! -e $srv/capi/pr-110/.failed ]]'
+ask 110 on "$(date +%s)"
+run apply
+check "opened again: tried again" '[[ $(state_of 110) == up ]]'
+ask 110 off "$(date +%s)"
+run apply
+pulls 111:5
+: >"$state/calls"
+run sync
+check "its pull request closed: all of it goes, asleep or not" '[[ "$(calls)" == "capi-pr-110 down" && ! -e $srv/capi/pr-110 && ! -e $srv/requests/capi-pr-110.json ]] && ! grep -q "pr-110-" "$state/local"'
+
+echo "# a stop waits for nobody"
+ask 111 on "$(date +%s)"
+run apply
+ask 111 off "$(date +%s)"
+: >"$state/calls"
+(
+  flock 9
+  sleep 4
+) 9>"$srv/.lock" &
+"$here/../bin/apercus" apply >/dev/null 2>&1 &
+sleep 2
+check "stopped while another run holds the lock" '[[ $(state_of 111) == asleep && "$(settled)" == "capi-pr-111 stop " ]]'
+wait
+: >"$srv/capi/pr-111/.deploying"
+rm "$srv/capi/pr-111/.asleep"
+: >"$state/calls"
+PREVIEW_APPLY_WAIT=0 flock "$srv/.lock" "$here/../bin/apercus" apply >/dev/null 2>&1 || true
+check "but never one that is being deployed" '[[ -z "$(calls)" ]]'
+export PREVIEW_AUTO_START=all
 
 echo "# images no preview runs are removed from the host"
 reset
@@ -696,7 +785,7 @@ pulls_of temply 12:60 15:1
 image 15
 : >"$state/calls"
 run sync && rc=0 || rc=$?
-check "capi unreadable: its two stay and count, temply goes on with one" '[[ $rc -ne 0 && -d $srv/capi/pr-13 && -d $srv/capi/pr-14 && -d $srv/temply/pr-15 && ! -e $srv/temply/pr-12 ]] && ! grep -q "^capi" "$state/calls"'
+check "capi unreadable: its two stay and count, temply goes on with one" '[[ $rc -ne 0 && -d $srv/capi/pr-13 && -d $srv/capi/pr-14 && -d $srv/temply/pr-15 && -e $srv/temply/pr-12/.asleep ]] && ! grep -q "^capi" "$state/calls"'
 pulls_of capi 13:2 14:3
 rm "$projects/temply.conf"
 printf 'temply-pr-15_db_data\ntemply-pr-15_documents\ncapi-pr-13_db_data\n' >"$state/volumes"

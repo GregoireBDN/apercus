@@ -1,4 +1,4 @@
-import datetime, json, os, re, sys
+import datetime, json, os, re, sys, time
 repo = os.environ["REPO"].lower()
 meta = {}
 limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=int(os.environ["MAX_AGE_DAYS"]))
@@ -6,7 +6,9 @@ rows = []
 review_labels = set(os.environ["REVIEW_LABELS"].split(","))
 auto_start = os.environ["AUTO_START"]
 # What the owner asked on the panel for pull request N: `on` or `off` and
-# when, or nothing.
+# when, or nothing. « Ouvrir » is worth SLEEP_AFTER seconds: every opening
+# starts them again, and without a new one the preview goes back to sleep.
+awake_since = time.time() - int(os.environ["SLEEP_AFTER"])
 def asked(number):
     try:
         with open(os.path.join(os.environ["REQUESTS_DIR"], "%s-pr-%d.json" % (os.environ["PROJECT"], number)), "rb") as f:
@@ -18,6 +20,8 @@ def asked(number):
         return "", 0
     at = ask.get("at")
     if not isinstance(at, int) or isinstance(at, bool) or not 0 < at < 2**40:
+        return "", 0
+    if ask["want"] == "on" and at <= awake_since:
         return "", 0
     return ask["want"], at
 def heading_of(name):
@@ -78,9 +82,9 @@ for pr in pulls:
         continue
     labels = [str(l.get("name", ""))[:50] for l in pr.get("labels") or [] if isinstance(l, dict)]
     visual = "visuel" in labels
-    # A preview starts when the owner asked for it, or by itself for a recent
-    # pull request (AUTO_START: those that wait for him, all, or none), until
-    # he stops it.
+    # A preview runs when the owner opened it, or by itself for a recent pull
+    # request (AUTO_START: none, those that wait for him, or all), until he
+    # stops it.
     want, at = asked(int(pr["number"]))
     review = pr.get("draft") is not True and bool(review_labels & set(labels))
     if not want and updated >= limit and (auto_start == "all" or (auto_start == "review" and review)):
@@ -102,9 +106,14 @@ for pr in pulls:
         "want": want,
         "updated": int(updated.timestamp()),
     }
-tmp = os.environ["META"] + ".tmp"
-with open(tmp, "w") as f:
-    json.dump(meta, f)
-os.replace(tmp, os.environ["META"])
+# Written under a name of this run's own: a stop writes them beside a sync.
+def write(path, text):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+write(os.environ["META"], json.dumps(meta))
+# Every open pull request and what is wanted of it: `<number> <on|off|auto|->`.
+write(os.environ["OPEN"], "".join("%s %s\n" % (n, info["want"] or "-") for n, info in meta.items()))
 for at, visual, updated, number, sha in sorted(rows, reverse=True):
     print(number, sha, int(visual), int(updated.timestamp()), at)
