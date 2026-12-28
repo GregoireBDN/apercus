@@ -8,8 +8,24 @@
 //   list comes, a button or a setting shows that it works until the answer.
 //   The links and forms are the page's own: without this script they load a
 //   page as before, which then reloads itself (<noscript> in its head).
+// - « Ouvrir » on a preview that is off starts it, then opens it when it runs.
 const here = () => location.pathname + location.search
 const isList = (path) => path === '/' || /^\/app\/[^/]+$/.test(path)
+
+// « Ouvrir » on a preview that is off starts it: its card's id, to open it by
+// itself once it runs, unless it takes longer than this.
+const OPEN_WITHIN = 5 * 60_000
+let opening = null
+
+/** The preview being opened runs now, and the page is looked at: go. */
+function openReady() {
+  if (!opening || document.hidden) return
+  if (Date.now() - opening.at > OPEN_WITHIN) return (opening = null)
+  const link = document.getElementById(opening.card)?.querySelector('a.open')
+  if (!link) return
+  opening = null
+  location.assign(link.href)
+}
 
 let turn = 0
 let lost = false
@@ -24,7 +40,9 @@ async function load(address, options) {
     const next = new DOMParser().parseFromString(await res.text(), 'text/html')
     if (mine !== turn) return true
     const url = new URL(res.url)
-    return show(next) && { address: url.pathname + url.search }
+    if (!show(next)) return false
+    openReady()
+    return { address: url.pathname + url.search }
   } catch {
     return false
   }
@@ -129,6 +147,10 @@ document.addEventListener('submit', async (event) => {
   event.preventDefault()
   const body = new URLSearchParams(new FormData(form))
   if (button?.name) body.set(button.name, button.value)
+  const card = form.closest('.card')?.id
+  if (body.get('preview') === 'on') opening = { card, at: Date.now() }
+  else if (body.get('preview') === 'off' && opening?.card === card)
+    opening = null
   if (button) {
     button.classList.add('loading')
     // A switch or a choice: as asked, before the answer.

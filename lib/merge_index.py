@@ -48,13 +48,15 @@ index = {
     "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "checkedAt": checked,
     "checkEvery": every,
-    "slots": {"auto": int(os.environ["MAX_PREVIEWS"]), "max": int(os.environ["MAX_RUNNING"]), "last": last},
+    "slots": {"auto": int(os.environ["MAX_PREVIEWS"]), "max": int(os.environ["MAX_RUNNING"]), "last": last, "autoStart": os.environ["AUTO_START"]},
+    # Seconds a preview stays awake after its last opening.
+    "sleepAfter": int(os.environ["SLEEP_AFTER"]),
     "projects": projects,
     "previews": previews,
     "visual": [p for p in previews if p["visual"]],
     "mergeToken": token,
 }
-tmp = os.path.join(os.environ["PUBLIC_DIR"], ".index.json.tmp")
+tmp = os.path.join(os.environ["PUBLIC_DIR"], ".index.json.%d.tmp" % os.getpid())
 with open(tmp, "w") as f:
     json.dump(index, f, ensure_ascii=False)
 os.chmod(tmp, 0o644)

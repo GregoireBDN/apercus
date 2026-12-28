@@ -99,6 +99,8 @@ def clean_steps(value):
         if text:
             out.append({"text": text, "path": where})
     return out[:8]
+# Why a preview the owner opened does not run yet: its commit's images.
+WAITS = ("building", "build-failed", "no-image")
 previews = []
 for d in glob.glob(os.path.join(root, "pr-*")):
     n = d.rsplit("pr-", 1)[1]
@@ -106,16 +108,22 @@ for d in glob.glob(os.path.join(root, "pr-*")):
         continue
     text = read(os.path.join(d, ".env"))
     version = env(text, "PREVIEW_VERSION")
-    # removing (its pull request is closed) > starting (being deployed) >
-    # up > failed (its last deploy) > starting (nothing deployed yet).
+    build = builds.get(n) if isinstance(builds.get(n), dict) else {}
+    info = meta.get(n, {})
+    # removing (its pull request is closed) > starting (being deployed or
+    # woken) > asleep (stopped, its data kept; opened, it waits for its first
+    # images or for a place) > up > failed (its last deploy) > starting
+    # (nothing deployed yet).
     if os.path.exists(os.path.join(d, ".removing")):
         state = "removing"
     elif os.path.exists(os.path.join(d, ".deploying")):
         state = "starting"
+    elif os.path.exists(os.path.join(d, ".asleep")):
+        state = "asleep"
+        if info.get("want") in ("on", "auto"):
+            state = build["state"] if not version and build.get("state") in WAITS else "queued"
     else:
         state = "up" if version else ("failed" if read(os.path.join(d, ".failed")) else "starting")
-    build = builds.get(n) if isinstance(builds.get(n), dict) else {}
-    info = meta.get(n, {})
     labels = info.get("labels", [])
     sha = str(info.get("sha") or "")
     review = not info.get("draft") and bool(review_labels & set(labels))
@@ -135,7 +143,7 @@ for d in glob.glob(os.path.join(root, "pr-*")):
         "state": state,
         # A newer commit of a running preview whose images are being built.
         "updating": state == "up" and build.get("state") == "building",
-        "since": "",
+        "since": str(build.get("since") or "")[:20] if state == "building" else "",
         "version": version,
         "url": "https://%s-pr-%s.%s" % (project, n, domain),
         "pullUrl": "https://github.com/%s/pull/%s" % (repo, n),
@@ -159,7 +167,7 @@ for n, info in meta.items():
     wanted = info.get("want") in ("on", "auto")
     state = "idle"
     if wanted:
-        state = build["state"] if build.get("state") in ("building", "build-failed", "no-image") else "queued"
+        state = build["state"] if build.get("state") in WAITS else "queued"
     labels = info.get("labels", [])
     thread = str(info.get("thread") or "")
     if not re.fullmatch(os.environ["THREAD_LINK_PATTERN"], thread):
@@ -184,8 +192,8 @@ for p in previews:
     p["draft"] = info.get("draft") is True
     p["updated"] = info.get("updated") if isinstance(info.get("updated"), int) else 0
 # Those with a preview first, then those that wait, then the rest.
-waiting = ("queued", "building", "build-failed", "no-image")
-previews.sort(key=lambda p: ((p["state"] == "idle") * 2 + (p["state"] in waiting), not p["visual"], -p["number"]))
+waiting = ("queued",) + WAITS
+previews.sort(key=lambda p: ((p["state"] in ("asleep", "idle")) * 2 + (p["state"] in waiting), not p["visual"], -p["number"]))
 # Its hash goes in the logo's address: browsers keep an image, a new one shows
 # at once.
 logo_hash = ""
@@ -196,7 +204,7 @@ if os.environ["LOGO"]:
     except OSError:
         pass
 part = {"name": project, "label": project_label, "logo": os.environ["LOGO"], "logoHash": logo_hash, "looks": looks, "previews": previews}
-tmp = os.path.join(root, ".index.json.tmp")
+tmp = os.path.join(root, ".index.json.%d.tmp" % os.getpid())
 with open(tmp, "w") as f:
     json.dump(part, f, ensure_ascii=False)
 os.replace(tmp, os.path.join(root, ".index.json"))

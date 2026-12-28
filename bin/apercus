@@ -4,8 +4,9 @@
 #   apercus sync                 deploy the latest images of the open pull
 #                                requests of every project, remove every other
 #                                preview, apply what the panel asked
-#   apercus apply                apply what the panel asked: settings, and a
-#                                merge of a pull request waiting for review
+#   apercus apply                apply what the panel asked: stop or wake a
+#                                preview, settings, and a merge of a pull
+#                                request waiting for review
 #   apercus remove PROJECT N     remove the preview of pull request N
 #
 # Pull-based on purpose. The apercus systemd timer runs `sync` as `deploy`: it
@@ -23,9 +24,14 @@
 # https://<name>-pr-<n>.$DOMAIN. Only pull requests from the project's own
 # repository (never a fork) get one; every open one is listed on the panel.
 #
-# Previews on demand: a pull request that waits for the owner (REVIEW_LABELS)
-# and was updated in the last MAX_AGE_DAYS days starts by itself, the others
-# when he starts them on the panel; he stops any of them there.
+# Asleep by default: a preview runs when the owner opens it on the panel, and
+# goes back to sleep SLEEP_AFTER seconds after his last opening, or as soon as
+# he stops it. Asleep, its containers are stopped (no memory, no processor) and
+# its data kept, so it wakes in seconds; everything goes when its pull request
+# closes. `apply` stops at once, even beside a sync that deploys another one.
+#
+# With PREVIEW_AUTO_START, recent pull requests (MAX_AGE_DAYS) also start by
+# themselves: those that wait for the owner (REVIEW_LABELS), or all.
 #
 # Slots: at most MAX_PREVIEWS previews start by themselves for the whole
 # server. Each project gets one first; the rest goes to the pull requests
@@ -34,9 +40,9 @@
 # ask first; one that runs is not stopped for it under that ceiling.
 #
 # A pull request whose images are not pushed yet keeps its running preview, or
-# gets none. Closed, merged, stale or extra previews are removed with their
+# gets none. Previews of closed or merged pull requests are removed with their
 # volumes. A failed deploy stops that preview (its data is kept) and is not
-# tried again before the next commit. A project GitHub does not answer for is
+# tried again before the next commit, or before he stops and opens it again. A project GitHub does not answer for is
 # left as it is; the others go on.
 #
 # The panel (panel/, https://apercus.$DOMAIN) has no Docker access and no
@@ -71,8 +77,9 @@
 # No file, no login or no `tailscale`: every merge is refused (fail closed).
 #
 # $ROOT/public/index.json lists every preview for the panel and the portal.
-# Its states: `building`, `build-failed`, `starting`, `up` (`updating` while a
-# newer commit builds), `failed` and `removing`.
+# Its states: `idle` (never opened), `asleep`, `queued`, `building`,
+# `build-failed`, `no-image`, `starting`, `up` (`updating` while a newer commit
+# builds), `failed` and `removing`.
 #
 # Logs go to stdout (the journal): project names, pull request numbers, image
 # tags and outcomes only, never a token, an address or a login.
@@ -90,12 +97,16 @@ MAX_PREVIEWS=${MAX_PREVIEWS:-3}
 # Previews the owner starts himself on the panel go past MAX_PREVIEWS, up to
 # this ceiling in all (the server's memory).
 MAX_RUNNING=${MAX_RUNNING:-6}
-# Which recent pull requests get a preview by themselves: those that wait for
-# the owner (`review`), `all`, or `none`. The others start on the panel.
-AUTO_START=${PREVIEW_AUTO_START:-review}
+# Which recent pull requests get a preview by themselves: `none`, those that
+# wait for the owner (`review`), or `all`. The others start on the panel.
+AUTO_START=${PREVIEW_AUTO_START:-none}
+# Seconds a preview stays awake after the owner last opened it.
+SLEEP_AFTER=${PREVIEW_SLEEP_AFTER:-7200}
+# Seconds its containers have to stop by themselves (demo data: nothing to lose).
+STOP_GRACE=${PREVIEW_STOP_GRACE:-3}
 MAX_AGE_DAYS=${MAX_AGE_DAYS:-7}
-HEALTH_RETRIES=${HEALTH_RETRIES:-36}
-HEALTH_INTERVAL=${HEALTH_INTERVAL:-5}
+HEALTH_RETRIES=${HEALTH_RETRIES:-90}
+HEALTH_INTERVAL=${HEALTH_INTERVAL:-2}
 # The previews' own Docker network, shared with Caddy and the panel only,
 # created on the server (external).
 NETWORK=${PREVIEW_NETWORK:-previews}
@@ -120,6 +131,10 @@ TOKEN_WARN_DAYS=${PREVIEW_TOKEN_WARN_DAYS:-31}
 # Seconds the timer waits after a sync before the next one (its
 # OnUnitInactiveSec), for the panel's countdown. Set both together.
 SYNC_EVERY=${PREVIEW_SYNC_EVERY:-30}
+
+# Seconds `apply` waits for a sync under way (apercus-apply.service has ten
+# minutes).
+APPLY_WAIT=${PREVIEW_APPLY_WAIT:-480}
 
 REQUESTS_DIR=$ROOT/requests
 PUBLIC_DIR=$ROOT/public
@@ -155,6 +170,8 @@ project_paths() {
   PREVIEWS_DIR=$ROOT/$PROJECT
   # Titles and labels of the open pull requests, for the index.
   PULLS_META=$PREVIEWS_DIR/.pulls.json
+  # Their numbers, each with what is wanted of its preview.
+  OPEN=$PREVIEWS_DIR/.open
   # Pull requests whose images are being built, or failed to build.
   BUILDS=$PREVIEWS_DIR/.builds.json
   # GitHub's answers and their ETags, kept between runs.
@@ -222,16 +239,18 @@ github_get() {
 # Open pull requests worth a preview, one line each, those labelled `visuel`
 # first, then the most recently updated: `<number> <head commit>`. Their
 # titles and labels go to $PULLS_META. PREVIEW_PULLS_DIR replaces the API
-# (tests).
+# (tests). `open_pulls again` reads the last answer, without asking GitHub.
 open_pulls() {
   local json
-  if [[ -n ${PREVIEW_PULLS_DIR:-} ]]; then
+  if [[ ${1:-} == again && -z ${PREVIEW_PULLS_DIR:-} ]]; then
+    json=$(cat "$CACHE_DIR/pulls.json" 2>/dev/null) || return 1
+  elif [[ -n ${PREVIEW_PULLS_DIR:-} ]]; then
     json=$(cat "$PREVIEW_PULLS_DIR/$PROJECT.json") || return 1
   else
     json=$(github_get pulls "/repos/$REPO/pulls?state=open&per_page=100") || return 1
   fi
   REPO=$REPO PROJECT=$PROJECT REQUESTS_DIR=$REQUESTS_DIR REVIEW_LABELS=$REVIEW_LABELS AUTO_START=$AUTO_START \
-    MAX_AGE_DAYS=$MAX_AGE_DAYS META=$PULLS_META THREAD_LINK_PATTERN=$THREAD_LINK_PATTERN \
+    MAX_AGE_DAYS=$MAX_AGE_DAYS META=$PULLS_META OPEN=$OPEN SLEEP_AFTER=$SLEEP_AFTER THREAD_LINK_PATTERN=$THREAD_LINK_PATTERN \
     TEST_HEADING=$TEST_HEADING SUMMARY_HEADING=$SUMMARY_HEADING python3 -I "$LIB/pulls.py" <<<"$json"
 }
 
@@ -242,8 +261,8 @@ image_exists() {
   done
 }
 
-# prune_images — removes this host's preview images that no preview runs
-# those of a removed preview, of a commit replaced by a
+# prune_images — removes this host's preview images that no preview runs,
+# awake or asleep: those of a removed preview, of a commit replaced by a
 # newer one, of a failed deploy. Only `pr-<n>-<commit>` tags of $IMAGES are
 # looked at, so staging (`sha-…`) and production (`v…`) images never are; an
 # image a container still uses is refused by docker and kept. Never fails:
@@ -282,6 +301,13 @@ prune_images() {
 running_version() {
   sed -n 's/^PREVIEW_VERSION=//p' "$PREVIEWS_DIR/pr-$1/.env" 2>/dev/null | tail -n 1 || true
 }
+
+# A preview the owner is not using: its containers are stopped.
+asleep() { [[ -e $PREVIEWS_DIR/pr-$1/.asleep ]]; }
+
+# wanted N — `on`, `off`, `auto` or `-` for an open pull request, as of the
+# last open_pulls; empty when it is closed.
+wanted() { sed -n "s/^$1 //p" "$OPEN" 2>/dev/null || true; }
 
 # The image tag whose deploy last failed, empty when none: it is not tried
 # again until the pull request gets a new commit.
@@ -398,6 +424,16 @@ healthy() {
     >/dev/null 2>&1
 }
 
+wait_healthy() {
+  local n=$1 i
+  for ((i = 1; i <= HEALTH_RETRIES; i++)); do
+    if healthy "$n"; then return 0; fi
+    sleep "$HEALTH_INTERVAL"
+  done
+  log "$PROJECT-pr-$n: still unhealthy after $HEALTH_RETRIES checks"
+  return 1
+}
+
 # on_shared_network — whether the compose configuration on stdin declares
 # $SHARED_NETWORK (a top-level network by that name or key): `config` lists
 # only the networks a service joins.
@@ -455,9 +491,10 @@ refused() {
 
 # deploy N VERSION — returns non-zero (and stops the preview) on failure.
 deploy() {
-  local n=$1 version=$2 dir=$PREVIEWS_DIR/pr-$1 config i
+  local n=$1 version=$2 dir=$PREVIEWS_DIR/pr-$1 config
   log "$PROJECT-pr-$n: deploying $version (was: $(running_version "$n"))"
   mkdir -p "$dir"
+  rm -f "${dir:?}/.asleep"
   # Without main's compose files nothing is tried: the next run does.
   install_compose_files "$n" || { log "$PROJECT-pr-$n: no compose files"; return 1; }
   write_env "$n" "$version"
@@ -469,15 +506,11 @@ deploy() {
   elif refused "$n" "$version" "$config"; then
     :
   elif compose_in "$n" pull $SERVICES && setup "$n" && compose_in "$n" up -d --remove-orphans; then
-    for ((i = 1; i <= HEALTH_RETRIES; i++)); do
-      if healthy "$n"; then
-        log "$PROJECT-pr-$n: $version is up at https://$PROJECT-pr-$n.$DOMAIN"
-        rm -f "${dir:?}/.failed"
-        return 0
-      fi
-      sleep "$HEALTH_INTERVAL"
-    done
-    log "$PROJECT-pr-$n: still unhealthy after $HEALTH_RETRIES checks"
+    if wait_healthy "$n"; then
+      log "$PROJECT-pr-$n: $version is up at https://$PROJECT-pr-$n.$DOMAIN"
+      rm -f "${dir:?}/.failed"
+      return 0
+    fi
   else
     log "$PROJECT-pr-$n: deploy step failed"
   fi
@@ -486,6 +519,58 @@ deploy() {
   compose_in "$n" down --remove-orphans || true
   write_env "$n" ""
   echo "$version" >"$dir/.failed"
+  return 1
+}
+
+# sleep_preview N — stops its containers, keeps them and its data. A failure is
+# forgotten with it: opened again, it is tried again.
+sleep_preview() {
+  local n=$1 dir=$PREVIEWS_DIR/pr-$1
+  if [[ -f $dir/.env && -f $dir/$(basename "${COMPOSE_FILES[0]}") ]] &&
+    ! compose_in "$n" stop -t "$STOP_GRACE"; then
+    log "$PROJECT-pr-$n: could not stop it"
+    return 1
+  fi
+  : >"$dir/.asleep"
+  rm -f "${dir:?}/.failed"
+  log "$PROJECT-pr-$n: asleep"
+}
+
+# wake N — starts the containers it went to sleep with, on the settings asked
+# meanwhile. One that does not come back is deployed again.
+wake() {
+  local n=$1 version
+  version=$(running_version "$n")
+  rm -f "${PREVIEWS_DIR:?}/pr-${n:?}/.asleep"
+  settings_to_env "$n" || true
+  if compose_in "$n" up -d --remove-orphans && wait_healthy "$n"; then
+    log "$PROJECT-pr-$n: awake"
+    return 0
+  fi
+  deploy "$n" "$version"
+}
+
+# stop_asked — puts to sleep, at once, what the owner stopped on the panel.
+# Needs no lock: it leaves alone a preview a sync is deploying or removing.
+stop_asked() {
+  local n want dir failed=0
+  open_pulls again >/dev/null || return 0
+  while read -r n want <&5; do
+    dir=$PREVIEWS_DIR/pr-$n
+    [[ $want == off && -d $dir && ! -e $dir/.deploying && ! -e $dir/.removing ]] || continue
+    asleep "$n" || sleep_preview "$n" || failed=1
+  done 5<"$OPEN"
+  return "$failed"
+}
+
+# start_asked — whether the owner opened a preview that does not run.
+start_asked() {
+  local n want
+  [[ -f $OPEN ]] || return 1
+  while read -r n want; do
+    [[ $want == on ]] || continue
+    if [[ ! -d $PREVIEWS_DIR/pr-$n ]] || asleep "$n"; then return 0; fi
+  done <"$OPEN"
   return 1
 }
 
@@ -703,7 +788,8 @@ merge() {
 }
 
 # apply_project — the asked settings of every running preview: the containers whose
-# variables changed are recreated, a new reset id reseeds the demo data.
+# variables changed are recreated, a new reset id reseeds the demo data. One
+# that sleeps takes them when it wakes; it can be merged as it was tested.
 apply_project() {
   local dir n look auto reset dropped failed=0
   for dir in "$PREVIEWS_DIR"/pr-*; do
@@ -711,6 +797,10 @@ apply_project() {
     n=${dir##*/pr-}
     valid_number "$n" || continue
     [[ -n $(running_version "$n") ]] || continue
+    if asleep "$n"; then
+      merge "$n" || failed=1
+      continue
+    fi
     if settings_to_env "$n"; then
       fetch_compose_files || true
       # Main's files, as on a deploy: a fix to the override reaches a preview
@@ -786,7 +876,7 @@ write_index() {
 merge_index() {
   [[ -d $PUBLIC_DIR ]] || return 0
   # shellcheck disable=SC2046 # one name per word, checked by `projects`
-  ROOT=$ROOT MAX_PREVIEWS=$MAX_PREVIEWS MAX_RUNNING=$MAX_RUNNING PUBLIC_DIR=$PUBLIC_DIR CHECKED_AT=$CHECKED_AT SYNC_EVERY=$SYNC_EVERY \
+  ROOT=$ROOT MAX_PREVIEWS=$MAX_PREVIEWS MAX_RUNNING=$MAX_RUNNING AUTO_START=$AUTO_START SLEEP_AFTER=$SLEEP_AFTER PUBLIC_DIR=$PUBLIC_DIR CHECKED_AT=$CHECKED_AT SYNC_EVERY=$SYNC_EVERY \
     TOKEN_EXPIRES=$(github_env GITHUB_TOKEN_EXPIRES) TOKEN_WARN_DAYS=$TOKEN_WARN_DAYS \
     TOKEN_SET=$([[ -n $(github_env GITHUB_TOKEN) ]] && echo 1) \
     python3 -I "$LIB/merge_index.py" $(projects)
@@ -844,18 +934,18 @@ builds() {
 }
 
 # plan — the pull requests of this project worth a preview, best first, in
-# $PLAN: `<number> <commit> keep|deploy <visual 0|1> <updated>`. When GitHub
+# $PLAN: `<number> <commit> keep|wake|deploy <visual 0|1> <updated> <asked>`. When GitHub
 # does not answer, one `hold <running previews>` line: the project is left as
 # it is, and its previews keep their slots.
 plan() {
-  local pulls n sha visual updated asked version found=0 waiting=() dir held=0
+  local pulls n sha visual updated asked version there found=0 waiting=() dir held=0
   # Left by a run that was stopped halfway: this run decides again.
   rm -f "${PREVIEWS_DIR:?}"/pr-*/.deploying "${PREVIEWS_DIR:?}"/pr-*/.removing
   : >"$PLAN"
   if ! pulls=$(open_pulls); then
     log "$PROJECT: could not read the open pull requests; nothing changed"
     for dir in "$PREVIEWS_DIR"/pr-*; do
-      [[ ! -d $dir ]] || held=$((held + 1))
+      [[ ! -d $dir ]] || asleep "${dir##*/pr-}" || held=$((held + 1))
     done
     echo "hold $held" >"$PLAN"
     return 1
@@ -865,15 +955,18 @@ plan() {
     ((found < MAX_RUNNING)) || break
     valid_number "$n" || continue
     version=pr-$n-${sha:0:7}
+    # What becomes of the version it has: left running, or woken.
+    there=keep
+    ! asleep "$n" || there=wake
     if [[ $(running_version "$n") == "$version" || $(failed_version "$n") == "$version" ]]; then
-      echo "$n $sha keep $visual $updated $asked" >>"$PLAN"
+      echo "$n $sha $there $visual $updated $asked" >>"$PLAN"
     elif image_exists "$version"; then
       echo "$n $sha deploy $visual $updated $asked" >>"$PLAN"
     else
       waiting+=("$n:$sha")
       # The new commit's images are still building: keep the running one.
       [[ -n $(running_version "$n") ]] || continue
-      echo "$n $sha keep $visual $updated $asked" >>"$PLAN"
+      echo "$n $sha $there $visual $updated $asked" >>"$PLAN"
     fi
     found=$((found + 1))
   done <<<"$pulls"
@@ -894,23 +987,28 @@ mark() {
     [[ -d $dir ]] || continue
     n=${dir##*/pr-}
     valid_number "$n" || continue
-    kept "$n" || : >"$dir/.removing"
+    [[ -n $(wanted "$n") ]] || : >"$dir/.removing"
   done
   while read -r n _ action _; do
-    [[ $action == deploy ]] || continue
+    [[ $action != keep ]] || continue
     mkdir -p "$PREVIEWS_DIR/pr-$n"
     : >"$PREVIEWS_DIR/pr-$n/.deploying"
   done <"$KEEP"
 }
 
-# clean — removes the previews without a slot, and the volumes left without
-# their preview (a removal that failed halfway).
+# clean — removes the previews of closed pull requests, puts to sleep those
+# without a slot, and removes the volumes left without their preview (a removal
+# that failed halfway).
 clean() {
   local dir n failed=0
   if held; then return 0; fi
   for dir in "$PREVIEWS_DIR"/pr-*; do
-    [[ -f $dir/.removing ]] || continue
-    remove "${dir##*/pr-}" || failed=1
+    n=${dir##*/pr-}
+    if [[ -f $dir/.removing ]]; then
+      remove "$n" || failed=1
+    elif [[ -d $dir ]] && valid_number "$n" && ! kept "$n" && ! asleep "$n"; then
+      sleep_preview "$n" || failed=1
+    fi
   done
   for n in $(orphan_volumes); do
     if ! kept "$n" && [[ ! -e $PREVIEWS_DIR/pr-$n ]]; then
@@ -921,18 +1019,28 @@ clean() {
   return "$failed"
 }
 
-# deploy_kept — the kept pull requests whose images are new.
+# deploy_kept — wakes the kept previews that sleep, and deploys those whose
+# images are new. One the owner stopped since the plan stays as it is.
 deploy_kept() {
   local n sha action failed=0 fetched=0
   if held; then return 0; fi
   while read -r n sha action _ <&3; do
-    [[ $action == deploy ]] || continue
-    if ((!fetched)); then
-      fetch_compose_files || failed=1
-      fetched=1
+    [[ $action != keep ]] || continue
+    open_pulls again >/dev/null || true
+    if [[ $(wanted "$n") == off ]]; then
+      :
+    elif [[ $action == wake ]]; then
+      wake "$n" || failed=1
+    else
+      if ((!fetched)); then
+        fetch_compose_files || failed=1
+        fetched=1
+      fi
+      deploy "$n" "pr-$n-${sha:0:7}" || failed=1
     fi
-    deploy "$n" "pr-$n-${sha:0:7}" || failed=1
     rm -f "${PREVIEWS_DIR:?}/pr-${n:?}/.deploying"
+    # Stopped before its first deploy: nothing to keep.
+    rmdir "$PREVIEWS_DIR/pr-$n" 2>/dev/null || true
     write_index
   done 3<"$KEEP"
   return "$failed"
@@ -946,6 +1054,14 @@ each() {
     (load_project "$name" && "$1") || failed=1
   done
   return "$failed"
+}
+
+# each_name TEST — the projects for which it succeeds.
+each_name() {
+  local name
+  for name in $(projects); do
+    if (load_project "$name" && "$1"); then echo "$name"; fi
+  done
 }
 
 # forgotten — a project whose file is gone: its previews are removed.
@@ -973,7 +1089,7 @@ sync() {
   each plan || failed=1
   # shellcheck disable=SC2046 # one name per word, checked by `projects`
   ROOT=$ROOT MAX_PREVIEWS=$MAX_PREVIEWS MAX_RUNNING=$MAX_RUNNING python3 -I "$LIB/allocate.py" $(projects)
-  # Remove first, whatever the project, so the memory is free before anything
+  # Remove and stop first, whatever the project, so the memory is free before anything
   # starts.
   each mark || failed=1
   each read_expo || failed=1
@@ -987,16 +1103,45 @@ sync() {
   # The index apply writes says this sync is over: the timer starts the next
   # one SYNC_EVERY seconds after this run ends.
   CHECKED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  apply || failed=1
+  apply_asked || failed=1
   panel || failed=1
   return "$failed"
 }
 
-apply() {
+apply_asked() {
   local failed=0
   # First: a request of the phone app never waits for a container.
   each apply_expo || failed=1
   each apply_project || failed=1
+  write_indexes
+  return "$failed"
+}
+
+# take_lock SECONDS — one run at a time, waiting that long for the other one.
+take_lock() {
+  exec 9>"$ROOT/.lock"
+  flock -w "$1" 9 || { log "another run is in progress"; exit 0; }
+}
+
+# apply — what the panel asked, now. A stop goes first and waits for nobody; a
+# preview to wake is a sync, which shares the places. What is asked meanwhile
+# is applied before it ends: systemd starts it once for several requests.
+apply() {
+  local failed=0 since=$ROOT/.applied
+  stop_now || failed=1
+  take_lock "$APPLY_WAIT"
+  while :; do
+    touch "$since"
+    stop_now || failed=1
+    if [[ -n $(each_name start_asked) ]]; then sync || failed=1; else apply_asked || failed=1; fi
+    [[ -n $(find "$REQUESTS_DIR" -name '*.json' -newer "$since" 2>/dev/null) ]] || break
+  done
+  return "$failed"
+}
+
+stop_now() {
+  local failed=0
+  each stop_asked || failed=1
   write_indexes
   return "$failed"
 }
@@ -1008,12 +1153,9 @@ remove_one() {
 }
 
 [[ -d $ROOT && -w $ROOT ]] || { echo "$ROOT is missing or not writable" >&2; exit 1; }
-exec 9>"$ROOT/.lock"
-flock -n 9 || { log "another run is in progress"; exit 0; }
-
 case ${1:-} in
-  sync) sync ;;
+  sync) take_lock 0 && sync ;;
   apply) apply ;;
-  remove) [[ $# -eq 3 ]] || usage; remove_one "$2" "$3" ;;
+  remove) [[ $# -eq 3 ]] || usage; take_lock 0; remove_one "$2" "$3" ;;
   *) usage ;;
 esac
