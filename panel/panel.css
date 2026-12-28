@@ -349,8 +349,9 @@ ul {
 }
 
 /* ---- La carte d'aperçu ------------------------------------------------ */
-/* La carte : ce qu'elle est en haut, puis son bandeau : « Ouvrir », « Fusionner »
-   et trois points. Le reste s'ouvre dessous, en cases. */
+/* La carte : ce qu'elle est en haut, avec ses trois points, puis son bandeau :
+   une ligne pour le serveur, une pour l'app Expo, et « Fusionner ». Le reste
+   s'ouvre dessous, en cases. */
 .card {
   background: var(--surface);
   border-radius: var(--radius-lg);
@@ -366,6 +367,7 @@ ul {
 }
 .card-bar {
   display: flex;
+  flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
   background: var(--fill);
@@ -374,10 +376,24 @@ ul {
   flex: 1 1 0;
   min-width: 0;
 }
-.card-bar .btn.plus {
+/* Une ligne par chose : le serveur, l'app Expo, la fusion. */
+.bar-row {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+/* Ce qui arrête ou supprime : un carré au bout de sa ligne, son icône seule. */
+.card-bar .btn.second {
   flex: 0 0 var(--control);
   padding: 0;
-  margin-left: auto;
+}
+/* Ce qui met en route (« Démarrer le serveur », « Créer l'app Expo ») : un
+   filet, le noir plein reste à ce qui s'ouvre. */
+.card-bar .btn.start {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.btn[name='expo'][value='cut'] .ico {
+  color: var(--danger);
 }
 .btn.plus[aria-expanded='true'] {
   box-shadow: inset 0 0 0 2px var(--ink);
@@ -389,6 +405,7 @@ ul {
   box-shadow: inset 0 0 0 1px var(--edge-strong);
 }
 .card-bar.asking {
+  flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
 }
@@ -457,16 +474,24 @@ ul {
 }
 /* Les plus petits téléphones : les mots d'abord. */
 @container (max-width: 310px) {
-  .card-bar .btn:not(.plus) .ico {
+  .card-bar .btn:not(.second) .ico {
     display: none;
   }
 }
+/* Sur un écran large, tout tient sur une ligne, « Fusionner » au bout. */
 @container (min-width: 720px) {
-  .card-bar .btn:not(.plus) {
-    flex: 0 1 200px;
+  .card-bar {
+    flex-direction: row;
+    flex-wrap: wrap;
   }
-  .card-bar .btn.plus {
-    margin-left: 0;
+  .card-bar .btn:not(.second) {
+    flex: 0 1 220px;
+  }
+  .bar-row .btn:not(.second) {
+    flex: 0 0 220px;
+  }
+  .bar-row.end {
+    margin-left: auto;
   }
   .card-bar.asking p {
     flex: 1 1 0;
@@ -492,7 +517,7 @@ ul {
   min-width: 0;
   margin-right: auto;
 }
-.card-top:has(.stop) {
+.card-top:has(.plus) {
   min-height: 30px;
 }
 /* Ce qui arrête porte partout le même carré rouge. */
@@ -500,30 +525,25 @@ ul {
   color: var(--signal-red);
   fill: currentColor;
 }
-/* « Arrêter », seul au bout de la ligne : un filet, et le carré rouge pour le
-   reconnaître. 44 px à toucher. */
-.btn.stop {
+/* Les trois points, seuls au bout de la première ligne : 44 px à toucher. */
+.card-top .btn.plus {
   position: relative;
   flex: none;
+  width: 44px;
   min-height: 36px;
   margin: -7px 0;
-  padding: 0 14px 0 10px;
-  gap: 6px;
-  background: none;
-  box-shadow: inset 0 0 0 1.5px var(--edge-strong);
-  font-size: 15px;
+  padding: 0;
 }
-.btn.stop::before {
+.card-top .btn.plus::before {
   content: '';
   position: absolute;
   inset: -4px 0;
 }
-.btn.stop .ico {
-  width: 20px;
-  height: 20px;
+.card.without .card-top .btn.plus {
+  background: var(--fill);
 }
 @container (max-width: 480px) {
-  .card-top:has(.stop) .sha {
+  .card-top:has(.plus) .sha {
     display: none;
   }
 }

@@ -16,7 +16,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 ## Parler
 
 - Français, tutoiement, mots de tous les jours. Une carte porte le titre et la phrase que la pull request donne dans sa section « Aperçu ».
-- Un bouton est un verbe : « Ouvrir », « Tester », « Fusionner », « Corriger », « Arrêter », « Annuler », « Effacer ».
+- Un bouton est un verbe : « Tester », « Fusionner », « Corriger », « Annuler », « Effacer ». Sur une carte, il dit aussi sur quoi il agit, parce qu'elle a deux choses : « Démarrer le serveur », « Ouvrir le site », « Créer l'app Expo », « Ouvrir l'app ».
 - Un état est un mot, avec sa durée quand on la connaît : « À valider », « Prête », « Construction · ~4 min », « Démarrage · ~1 min », « Échec des images », « Suppression ».
 - Un avis est une phrase entière qui dit la conséquence : « Jeton GitHub expiré : la fusion est coupée. »
 - Quand une action manque, dire pourquoi à sa place : « Pas encore à valider : la fusion viendra quand la pull request sera prête. »
@@ -26,7 +26,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 
 - Page sur `ground`, cartes, étapes et avis sur `surface`, boutons secondaires et pistes sur `fill`.
 - Texte en `ink`, texte secondaire en `muted`. Seul lien coloré : `link`, pour le numéro de pull request et l'anneau de focus.
-- Le bouton principal est en `ink` avec `on-ink` : noir sur clair, blanc cassé sur sombre. Il n'y en a qu'un par carte.
+- Le bouton plein est en `ink` avec `on-ink` : noir sur clair, blanc cassé sur sombre. Il est réservé à ce qui s'ouvre : « Ouvrir le site », « Ouvrir l'app » ou son « Code QR ». Ce qui met en route (« Démarrer le serveur », « Créer l'app Expo ») a un filet `ink`, sans fond plein.
 - Les signaux, toujours en fond de pastille avec une icône en `on-signal` et un mot à côté :
 
 | Token            | Sens                                                             |
@@ -72,9 +72,12 @@ Un seul jeu, dessiné pour le panneau et écrit dans la page (`<svg class="ico">
 | coche, sablier, lecture, boucle, croix, corbeille | les états                                                |
 | clé                                               | le jeton de fusion                                       |
 | téléphone                                         | l'app mobile, dans Expo Go                               |
+| plus                                              | « Créer l'app Expo »                                     |
+| code en carrés                                    | le code QR de l'app, sur un ordinateur                   |
+| carré rouge plein, corbeille rouge                | arrêter le serveur, supprimer l'app Expo                 |
 | trois points                                      | le reste d'une carte                                     |
 
-Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le retour, l'ouverture d'une étape et le bouton d'un réglage, dont le mot est juste à côté ; ils ont un `aria-label`.
+Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le retour, l'ouverture d'une étape, le bouton d'un réglage, dont le mot est juste à côté, et sur une carte les trois points, le carré rouge et la corbeille ; ils ont un `aria-label`.
 
 ## Les écrans
 
@@ -84,22 +87,28 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 
 ## Une carte, de haut en bas
 
-1. Où ça en est : l'état, puis le repère (`#1388 · a1b2c3d`), et seul au bout de la ligne « Arrêter » quand il tourne : un filet et un carré rouge, plein. Sur un téléphone, le commit s'efface.
+1. Où ça en est : l'état, puis le repère (`#1388 · a1b2c3d`), et seuls au bout de la ligne les trois points. Sur un téléphone, le commit s'efface.
 2. Ce que c'est : le titre, sa phrase.
-3. Son bandeau, sur fond `fill` : « Ouvrir », « Fusionner » quand c'est à valider (ou son état, grisé), et trois points. Jamais plus de deux boutons avant les trois points.
-4. Derrière les trois points, tout le reste, sous le bandeau : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », l'app dans Expo Go ou son code QR sur un ordinateur, « Corriger »), puis les réglages (connexion et données démo, app Expo).
+3. Son bandeau, sur fond `fill`, une ligne par chose :
+   - **le serveur** : « Démarrer le serveur » quand il est éteint ; quand il tourne, « Ouvrir le site » et, au bout, le carré rouge qui l'arrête ; en route, un bouton grisé qui le dit (« Démarrage… », « Construction… ») ;
+   - **l'app Expo**, pour un projet qui en a une : « Créer l'app Expo » ; une fois créée, « Ouvrir l'app » sur un téléphone ou « Code QR » sur un ordinateur, et, au bout, la corbeille qui la supprime ; en route, « Création · ~3 min » ;
+   - « Fusionner » quand c'est à valider (ou son état, grisé).
+
+   Les deux ne dépendent pas l'un de l'autre : l'app se crée et s'ouvre serveur éteint, sauf quand elle parle à ce serveur, ce que la carte dit alors. Sur un écran large, tout tient sur une ligne, « Fusionner » au bout.
+
+4. Derrière les trois points, tout le reste, sous le bandeau : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », « Corriger »), puis les réglages (connexion et données démo, « Régénérer Expo »).
 
 Les cases ont toutes la même taille : quatre par ligne sur un ordinateur, deux sur une tablette, empilées sur un téléphone. Une question ou une raison prend deux places. Ce qui n'a qu'un choix possible n'est pas un réglage : il n'est pas montré.
 
-Demander de fusionner remplace le bandeau par la question. Une carte qu'on ne peut pas ouvrir a un seul bouton, ce qu'elle attend : « Corriger » en échec, « Ouvrir » éteinte (avec « Fusionner » si sa version a été testée), « Arrêter » ou « Retirer » en route.
+Demander de fusionner remplace le bandeau par la question. En échec, la ligne du serveur porte « Corriger ».
 
 ## Les places et les aperçus à la demande
 
 - En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase (« Un aperçu s'éteint seul 2 h après ta dernière ouverture. »).
-- Un aperçu est **éteint** par défaut. « Ouvrir » est le même bouton noir qu'il tourne ou non : éteint, il l'allume, puis l'ouvre dès qu'il répond. Pas de second verbe à apprendre.
+- Un aperçu est **éteint** par défaut. « Démarrer le serveur » l'allume et ne l'ouvre pas : « Ouvrir le site » prend sa place dès qu'il répond.
 - Éteint et à valider, il garde sa carte pleine, en haut de la liste (« À valider · éteint »). Les autres ont une carte en creux (un filet, pas de fond), comme une place libre, sous « Éteints ».
-- « Arrêter » est en haut d'une carte prête, à côté de son état ; en route, c'est son bouton, et « Retirer » sur une carte qui attend une place.
-- Quand toutes les places sont prises, « Ouvrir » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
+- Le carré rouge est au bout de la ligne du serveur dès qu'il tourne ou se prépare ; sur une carte qui attend une place, il la retire de l'attente.
+- Quand toutes les places sont prises, « Démarrer le serveur » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
 - Les groupes, dans l'ordre : À valider (éteints compris), En marche, En préparation, En échec, En cours de suppression, En attente, Éteints.
 
 ## Mouvement
