@@ -186,13 +186,13 @@ test('a setting from the page is written as a request', async () => {
   )
   assert.match(
     html,
-    /<a class="btn small" href="\/app\/capi\?reset=capi-pr-12#capi-pr-12"/,
+    /<a class="btn small only" href="\/app\/capi\?reset=capi-pr-12#capi-pr-12"/,
   )
   // The confirmation takes the row's place, the settings stay open.
   const asked = cardOf(await page('/app/capi?reset=capi-pr-12'), 12)
   assert.match(
     asked,
-    /<button name="reset" value="confirm" class="btn danger">/,
+    /<button name="reset" value="confirm" class="btn small danger">/,
   )
   assert.match(asked, /name="autoSignIn"/)
 })
@@ -229,7 +229,7 @@ test('on an iPhone, a preview opens in Safari itself, not an in-app view', async
   )
 })
 
-test('one look only: its name, no choice', async () => {
+test('one look only: not a setting, not shown', async () => {
   await writeFile(
     join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
     JSON.stringify({
@@ -247,9 +247,8 @@ test('one look only: its name, no choice', async () => {
   try {
     const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
     assert.doesNotMatch(html, /name="look"/)
-    assert.match(html, /<span>Apparence<\/span><span class="set-value">Dév</)
-    // Folded, the bar only names the settings.
-    assert.doesNotMatch(cardOf(await page('/app/capi'), 12), /set-value/)
+    assert.match(html, /name="autoSignIn"/)
+    assert.doesNotMatch(html, /Apparence/)
   } finally {
     await writeIndex()
   }
@@ -377,9 +376,13 @@ test('the phone app: open it, publish it again, remove it', async () => {
     assert.ok(cardOf(html, 63).includes(link(63)))
     assert.match(cardOf(html, 63), /nouvelle version dans ~3 min/)
     assert.doesNotMatch(await opened(63), /name="expo"/)
+    assert.match(await opened(63), /Prête dans ~3 min/)
     assert.match(cardOf(html, 64), /Réessayer Expo/)
     assert.match(cardOf(html, 65), /Générer Expo/)
-    assert.match(await opened(66), /version précédente/)
+    assert.match(
+      await opened(66),
+      /Régénérer Expo <span class="tile-why">en retard</,
+    )
     for (const n of [67, 68])
       assert.doesNotMatch(cardOf(html, n), /exp:\/\/|evil/)
     assert.doesNotMatch(cardOf(html, 69), /Expo/)
@@ -408,6 +411,7 @@ test('the phone app: open it, publish it again, remove it', async () => {
     const off = await page('/app/capi?reglages=capi-pr-61')
     assert.ok(cardOf(off, 61).includes(link(61)))
     assert.doesNotMatch(off, /name="expo"/)
+    assert.match(cardOf(off, 61), /Jeton GitHub à renouveler/)
   } finally {
     for (const n of [60, 62])
       await rm(join(process.env.PANEL_REQUESTS_DIR, `capi-pr-${n}.json`))

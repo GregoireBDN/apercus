@@ -694,7 +694,7 @@ function waitingCard(
   const github = `<a class="tool" href="${escape(preview.pullUrl)}">GitHub ${ico('open')}</a>`
   const removing = preview.state === 'removing'
   const expo = removing ? '' : expoButton(preview, request, mergeEnabled)
-  const row = removing ? '' : expoRow(preview, request, mergeEnabled)
+  const row = removing ? '' : expoTiles(preview, request, mergeEnabled)
   const open = openSettings && !removing
   // Stop it, or take it out of the queue: whatever is asked for and not gone.
   const stop =
@@ -798,17 +798,37 @@ function expoNote(preview, request) {
   return ''
 }
 
-/** Its row in the open part of a card: which version, « Régénérer » and
- * « Couper ». */
-function expoRow(preview, request, canAsk) {
+/** One setting, in its own tile: its name, its control right beside it.
+ * `form` makes the tile a form posting to that address. */
+const tile = (name, control, form = '') =>
+  form
+    ? `<form method="post" action="${form}" class="tile"><h4>${name}</h4><div class="tile-ctl">${control}</div></form>`
+    : `<div class="tile"><h4>${name}</h4><div class="tile-ctl">${control}</div></div>`
+
+/** Its tiles in the open part of a card, « Régénérer » and « Couper », or why
+ * they are not there. The tile's words are the button's: it holds its icon
+ * alone. */
+function expoTiles(preview, request, canAsk) {
   const app = expoState(preview, request)
   if (!app || !expoUrl(app)) return ''
-  const ask = (what, name, text) =>
-    `<button name="expo" value="${what}" class="tool">${ico(name)}${text}</button>`
-  return `<form method="post" action="/pr/${pathOf(preview)}" class="set-row expo-row">
-        <span>App Expo${app.commit ? ` <code>${app.commit}</code>` : ''}${app.behind ? ' · version précédente' : ''}</span>
-        ${canAsk && !expoBusy(app) ? `<span class="expo-tools">${ask('publish', 'refresh', 'Régénérer')}${ask('cut', 'cross', 'Couper')}</span>` : ''}
-      </form>`
+  const why = (text) =>
+    tile('App Expo', `<span class="tile-why">${text}</span>`)
+  if (expoBusy(app)) return why(`Prête dans ~${expoLeft(app)} min`)
+  if (!canAsk) return why('Jeton GitHub à renouveler')
+  const ask = (what, icon, text, more = '') =>
+    tile(
+      text + more,
+      `<button name="expo" value="${what}" class="btn small only" aria-label="${text}">${ico(icon)}</button>`,
+      `/pr/${pathOf(preview)}`,
+    )
+  return (
+    ask(
+      'publish',
+      'refresh',
+      'Régénérer Expo',
+      app.behind ? ' <span class="tile-why">en retard</span>' : '',
+    ) + ask('cut', 'cross', 'Couper Expo')
+  )
 }
 
 /** The link that opens the rest of a card: « Réglages » among the tools on a
@@ -820,37 +840,43 @@ const moreLink = (preview, open, cls, text) =>
 const stopTool = (preview, word) =>
   `<form method="post" action="/pr/${pathOf(preview)}" class="tool-form"><button name="preview" value="off" class="tool">${ico('stop')}${word}</button></form>`
 
-/** The settings of a card, open: one named row each. Its look (a choice when
- * its project offers several), the demo sign-in, fresh demo data (confirmed
- * first). */
+/** The settings of a card, open: one tile each. The demo sign-in, fresh demo
+ * data (confirmed first, in its tile), the phone app (`extra`), and the look
+ * when its project offers several: one alone is not a setting. */
 function settings(
   preview,
   { action, looks, chosen, auto, confirmReset, extra },
 ) {
+  const choices = looks
+    .map(
+      (l) =>
+        `<button name="look" value="${escape(l.value)}" aria-pressed="${l === chosen}">${escape(l.label)}</button>`,
+    )
+    .join('')
   const look =
-    looks.length < 2
-      ? `<span class="set-value">${escape(chosen?.label ?? '')}</span>`
-      : `<form method="post" action="${action}" class="seg">${looks
-          .map(
-            (l) =>
-              `<button name="look" value="${escape(l.value)}" aria-pressed="${l === chosen}">${escape(l.label)}</button>`,
-          )
-          .join('')}</form>`
+    chosen && looks.length > 1
+      ? tile('Apparence', `<div class="seg">${choices}</div>`, action)
+      : ''
+  const signIn = tile(
+    'Connexion démo',
+    `<button name="autoSignIn" value="${auto ? 'off' : 'on'}" class="switch" aria-pressed="${auto}" aria-label="Connexion automatique au compte démo"><span></span></button>`,
+    action,
+  )
+  const data = confirmReset
+    ? tile(
+        'Effacer et recharger les données démo ?',
+        `<a class="btn small" href="${cardLink(preview, 'reglages')}">Annuler</a><button name="reset" value="confirm" class="btn small danger">Effacer</button>`,
+        action,
+      )
+    : tile(
+        'Recharger les données démo',
+        `<a class="btn small only" href="${cardLink(preview, 'reset')}" aria-label="Recharger les données démo">${ico('refresh')}</a>`,
+      )
   return `<section class="settings" aria-label="Réglages">
+      ${signIn}
+      ${data}
       ${extra}
-      ${chosen ? `<div class="set-row"><span>Apparence</span>${look}</div>` : ''}
-      <form method="post" action="${action}" class="set-row">
-        <span>Connexion démo automatique</span>
-        <button name="autoSignIn" value="${auto ? 'off' : 'on'}" class="switch" aria-pressed="${auto}" aria-label="Connexion automatique au compte démo"><span></span></button>
-      </form>
-      ${
-        confirmReset
-          ? `<form method="post" action="${action}" class="confirm">
-        <p>Effacer les données démo de cet aperçu et les recharger ?</p>
-        <div class="row"><a class="btn" href="${cardLink(preview, 'reglages')}">Annuler</a><button name="reset" value="confirm" class="btn danger">${ico('refresh')}Effacer</button></div>
-      </form>`
-          : `<div class="set-row"><span>Données démo</span><a class="btn small" href="${cardLink(preview, 'reset')}">${ico('refresh')}Remettre à neuf</a></div>`
-      }
+      ${look}
     </section>`
 }
 
@@ -927,7 +953,7 @@ function card(
             chosen,
             auto,
             confirmReset,
-            extra: expoRow(preview, request, mergeEnabled),
+            extra: expoTiles(preview, request, mergeEnabled),
           })
         : ''
     }

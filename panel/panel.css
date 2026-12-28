@@ -477,10 +477,6 @@ button.tool {
     display: inline-flex;
   }
 }
-.expo-tools {
-  display: flex;
-  gap: var(--space-3);
-}
 .dock-expo {
   width: 100%;
   margin-top: var(--space-2);
@@ -507,10 +503,6 @@ button.tool {
 }
 .places-rule {
   color: var(--muted);
-}
-.card > .settings {
-  padding: var(--space-2) var(--space-4) var(--space-3);
-  box-shadow: none;
 }
 .skel {
   padding: var(--space-4);
@@ -739,21 +731,62 @@ code {
   font: 500 0.875em var(--font-mono);
 }
 
-/* ---- Les réglages, ouverts sous le bandeau --------------------------- */
+/* ---- Les réglages, ouverts sous le bandeau ----------------------------
+   Une case par réglage, à la largeur de ce qu'elle contient : son nom, sa
+   commande juste à côté. Empilées sur un téléphone, commandes à droite. */
 .settings {
-  display: grid;
-  gap: var(--space-1);
-  padding-top: var(--space-3);
-  box-shadow: inset 0 1px 0 var(--edge);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-4);
 }
-.set-row {
+.tile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--ground);
+}
+.tile h4 {
+  margin: 0;
+  font: 600 15px/21px var(--font-sans);
+}
+.tile-ctl {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: var(--control);
+  gap: var(--space-2);
+  min-height: var(--tap);
 }
-.set-row > span:first-child {
-  margin-right: auto;
+.tile-ctl .btn {
+  white-space: nowrap;
+}
+/* Le nom de la case dit déjà tout : un carré avec la seule icône. */
+.btn.only {
+  width: var(--tap);
+  padding: 0;
+}
+.tile .switch {
+  margin-right: var(--space-2);
+}
+.tile-why {
+  padding-right: var(--space-2);
+  color: var(--muted);
+  font: 400 14px/18px var(--font-sans);
+}
+@container (max-width: 719px) {
+  .tile {
+    flex: 1 1 100%;
+  }
+  .tile h4 {
+    flex: 1 1 110px;
+  }
+  .tile-ctl {
+    margin-left: auto;
+  }
 }
 .seg {
   display: flex;
@@ -809,16 +842,7 @@ code {
   background: var(--on-signal);
 }
 
-/* ---- Confirmer, prévenir ---------------------------------------------- */
-.confirm {
-  display: grid;
-  gap: var(--space-3);
-  padding-top: var(--space-3);
-  box-shadow: inset 0 1px 0 var(--edge);
-}
-.confirm p {
-  font-weight: 600;
-}
+/* ---- Prévenir ---------------------------------------------------------- */
 .notice {
   display: flex;
   align-items: center;
@@ -834,14 +858,6 @@ code {
   align-items: center;
   gap: var(--space-2);
   font: 600 13px/17px var(--font-sans);
-}
-.set-value {
-  font-weight: 600;
-}
-form.set-row,
-form.seg,
-form.confirm {
-  margin: 0;
 }
 .pending {
   display: flex;
