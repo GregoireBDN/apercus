@@ -176,7 +176,7 @@ test('a setting from the page is written as a request', async () => {
   const closed = cardOf(await page('/app/capi'), 12)
   assert.match(
     closed,
-    /<a class="tool" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false">/,
+    /<a class="tool wide" href="\/app\/capi\?reglages=capi-pr-12#capi-pr-12" aria-expanded="false">/,
   )
   assert.doesNotMatch(closed, /name="autoSignIn"/)
   const html = cardOf(await page('/app/capi?reglages=capi-pr-12'), 12)
@@ -350,24 +350,36 @@ test('the phone app: open it, publish it again, remove it', async () => {
   ])
   try {
     const html = await page('/app/capi')
-    const link = (n) => `href="${EXPO.replace('&', '&amp;')}${n}">`
+    const link = (n) => `href="${EXPO.replace('&', '&amp;')}${n}"`
+    const opened = async (n) =>
+      cardOf(await page(`/app/capi?reglages=capi-pr-${n}`), n)
     const ready = cardOf(html, 60)
-    assert.ok(ready.includes(link(60)))
-    assert.match(ready, /Expo Go · prête/)
-    assert.match(ready, /name="expo" value="publish"[^]*Régénérer/)
-    assert.match(ready, /name="expo" value="cut"[^]*Couper/)
-    assert.match(ready, /https:\/\/qr\.expo\.dev\/eas-update\?projectId=/)
-    assert.doesNotMatch(ready, /doit être en marche/)
-    // Its server is a preview that does not run.
-    assert.match(cardOf(html, 61), /doit être en marche/)
-    assert.match(cardOf(html, 62), /value="publish"[^]*Générer/)
-    assert.doesNotMatch(cardOf(html, 62), /exp:\/\/|value="cut"/)
+    assert.ok(ready.includes(`<a class="btn expo-open" ${link(60)}`))
+    // A computer cannot open Expo Go: the code to scan.
+    assert.match(
+      ready,
+      /class="btn expo-scan" href="https:\/\/qr\.expo\.dev\/eas-update\?projectId=/,
+    )
+    // The rest is one tap away, with the settings.
+    assert.doesNotMatch(ready, /name="expo"/)
+    assert.match(
+      await opened(60),
+      /value="publish"[^]*Régénérer[^]*value="cut"/,
+    )
+    assert.doesNotMatch(ready, /lance d&#39;abord|lance d'abord/)
+    // Without its preview: the link too, and what it needs.
+    assert.ok(cardOf(html, 61).includes(link(61)))
+    assert.match(cardOf(html, 61), /lance d&#39;abord l&#39;aperçu/)
+    assert.match(await opened(61), /value="cut"/)
+    assert.match(cardOf(html, 62), /value="publish"[^]*Générer Expo/)
+    assert.doesNotMatch(cardOf(html, 62), /exp:\/\//)
     // On its way: the version before stays open, nothing to ask twice.
     assert.ok(cardOf(html, 63).includes(link(63)))
-    assert.doesNotMatch(cardOf(html, 63), /name="expo"/)
-    assert.match(cardOf(html, 64), /Expo Go · échec[^]*Réessayer/)
-    assert.match(cardOf(html, 65), /Expo Go · coupée[^]*Générer/)
-    assert.match(cardOf(html, 66), /version précédente/)
+    assert.match(cardOf(html, 63), /nouvelle version dans ~3 min/)
+    assert.doesNotMatch(await opened(63), /name="expo"/)
+    assert.match(cardOf(html, 64), /Réessayer Expo/)
+    assert.match(cardOf(html, 65), /Générer Expo/)
+    assert.match(await opened(66), /version précédente/)
     for (const n of [67, 68])
       assert.doesNotMatch(cardOf(html, n), /exp:\/\/|evil/)
     assert.doesNotMatch(cardOf(html, 69), /Expo/)
@@ -378,10 +390,10 @@ test('the phone app: open it, publish it again, remove it', async () => {
     assert.equal(asked.expo.do, 'publish')
     assert.match(asked.expo.id, /^[0-9a-f]{12}$/)
     // Shown at once, before the engine sends it.
-    assert.match(cardOf(await page('/app/capi'), 62), /Expo Go · ~3 min/)
+    assert.match(cardOf(await page('/app/capi'), 62), /Expo · ~3 min/)
     await post('/pr/capi/60', 'expo=cut')
     const cutting = cardOf(await page('/app/capi'), 60)
-    assert.match(cutting, /Expo Go · coupure/)
+    assert.match(cutting, /Coupure Expo/)
     assert.doesNotMatch(cutting, /exp:\/\//)
     // A setting changed meanwhile keeps the ask.
     await post('/pr/capi/60', 'autoSignIn=off')
@@ -389,6 +401,13 @@ test('the phone app: open it, publish it again, remove it', async () => {
     assert.equal((await post('/pr/capi/60', 'expo=delete')).status, 400)
     // A project without a phone app.
     assert.equal((await post('/pr/capi/69', 'expo=publish')).status, 400)
+    // No merge token: the links stay, nothing can be asked.
+    await writeIndex([withExpo(61), withExpo(62, { state: 'none', url: '' })], {
+      enabled: false,
+    })
+    const off = await page('/app/capi?reglages=capi-pr-61')
+    assert.ok(cardOf(off, 61).includes(link(61)))
+    assert.doesNotMatch(off, /name="expo"/)
   } finally {
     for (const n of [60, 62])
       await rm(join(process.env.PANEL_REQUESTS_DIR, `capi-pr-${n}.json`))

@@ -378,6 +378,7 @@ const ICONS = {
   cross: '<path d="M6 6l12 12M18 6L6 18"/>',
   you: '<path d="M5 12h13M13 6l6 6-6 6"/>',
   stop: '<path d="M7 7h10v10H7z"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   phone: '<path d="M7 3h10v18H7zM11 17.5h2"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M15 8l3 3"/>',
 }
@@ -467,7 +468,7 @@ function tokenNotice(token) {
 function steps(preview) {
   const count = testSteps(preview).length
   if (!count) return ''
-  return `<a class="tool" href="/tester/${pathOf(preview)}" aria-label="Comment tester, ${count} étape${count > 1 ? 's' : ''}">${ico('test')}Tester <span class="n">${count}</span></a>`
+  return `<a class="tool test" href="/tester/${pathOf(preview)}" aria-label="Comment tester, ${count} étape${count > 1 ? 's' : ''}">${ico('test')}Tester <span class="n">${count}</span></a>`
 }
 
 // The looks a preview can take, from its project in the index (LOOKS): a short
@@ -680,12 +681,21 @@ function cardText(preview, withSummary = true) {
 /** A preview that cannot be opened (building, starting, failed, being
  * removed): its state, number and title; minutes gone while it builds, a way
  * out when it failed. */
-function waitingCard(preview, project, request, { confirmStart, last }) {
+function waitingCard(
+  preview,
+  project,
+  request,
+  { confirmStart, last, openSettings, mergeEnabled },
+) {
   const failed = FAILURES.has(preview.state)
   const without = WITHOUT.has(preview.state)
   const ask = askPending(preview, request)
   const action = `/pr/${pathOf(preview)}`
   const github = `<a class="tool" href="${escape(preview.pullUrl)}">GitHub ${ico('open')}</a>`
+  const removing = preview.state === 'removing'
+  const expo = removing ? '' : expoButton(preview, request, mergeEnabled)
+  const row = removing ? '' : expoRow(preview, request, mergeEnabled)
+  const open = openSettings && !removing
   // Stop it, or take it out of the queue: whatever is asked for and not gone.
   const stop =
     preview.state !== 'idle' && preview.state !== 'removing' && !ask
@@ -698,31 +708,31 @@ function waitingCard(preview, project, request, { confirmStart, last }) {
       <p>Toutes les places sont prises. Lancer celui-ci met en attente « ${escape(last.title)} » (#${last.number}).</p>
       <a class="btn" href="${cardLink(preview)}">Annuler</a><button name="preview" value="on" class="btn primary">${ico('play')}Lancer</button>
     </form>`
-  } else if (preview.state === 'idle' && !ask) {
-    bar = `<div class="card-bar">${
-      last
-        ? `<a class="btn" href="${cardLink(preview, 'lancer')}">${ico('play')}Lancer l'aperçu</a>`
-        : `<form method="post" action="${action}" class="bar-form"><button name="preview" value="on" class="btn">${ico('play')}Lancer l'aperçu</button></form>`
-    }<div class="tools">${github}</div></div>`
-  } else if (failed) {
-    bar = `<div class="card-bar"><a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a><div class="tools">${stop}${github}</div></div>`
-  } else if (stop) {
-    bar = `<div class="card-bar"><div class="tools">${stop}${github}</div></div>`
+  } else if (!removing) {
+    const main = failed
+      ? `<a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>`
+      : preview.state !== 'idle' || ask
+        ? ''
+        : last
+          ? `<a class="btn" href="${cardLink(preview, 'lancer')}">${ico('play')}Lancer l'aperçu</a>`
+          : `<form method="post" action="${action}" class="bar-form"><button name="preview" value="on" class="btn">${ico('play')}Lancer l'aperçu</button></form>`
+    bar = `<div class="card-bar"><div class="acts">${main}${expo}${moreLink(preview, open, 'btn plus', '')}</div><div class="tools">${stop}${row ? moreLink(preview, open, 'tool wide', 'Réglages') : ''}${github}</div></div>`
   }
   const waits = {
     on: "Démarrage demandé : moins d'une minute.",
     off: 'Arrêt demandé…',
   }[ask]
   return `
-  <article class="card${preview.state === 'removing' ? ' gone' : ''}${without ? ' without' : ''}" id="${keyOf(preview)}">
+  <article class="card${preview.state === 'removing' ? ' gone' : ''}${without ? ' without' : ''}${open ? ' open' : ''}" id="${keyOf(preview)}">
     <div class="card-main">
     ${cardTop(preview, project)}
     ${cardText(preview, false)}
     ${preview.state === 'building' ? meter(preview) : ''}
+    ${removing ? '' : expoNote(preview, request)}
     ${waits ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${waits}</p>` : ''}
     </div>
-    ${expoLine(preview, request)}
     ${bar}
+    ${open && row ? `<section class="settings" aria-label="Réglages">${row}</section>` : ''}
   </article>`
 }
 
@@ -743,51 +753,68 @@ function expoState(preview, request) {
 }
 const expoBusy = (app) => app?.state === 'building' || app?.state === 'cutting'
 
+/** Minutes left while the phone app is published, at least one. */
+function expoLeft(app) {
+  const since = Date.parse(app.since ?? '')
+  return Number.isNaN(since)
+    ? EXPO_MINUTES
+    : Math.max(1, EXPO_MINUTES - Math.floor((Date.now() - since) / 60000))
+}
+const expoUrl = (app) => (app.state === 'cutting' ? '' : app.url)
+
 /**
- * The phone app's line, between what the card says and its bar: where it is,
- * « Ouvrir » as soon as a version exists (it stays open while the next one is
- * made), then « Générer » or « Régénérer » and « Couper ». The code to scan
- * is for a computer, whose browser cannot open Expo Go.
+ * The phone app's button, in a card's bar: it opens Expo Go on a phone, and
+ * the code to scan on a computer, whose browser cannot. Without a version it
+ * asks for one (`canAsk`: the token works), or says that one is on its way.
  */
-function expoLine(preview, request) {
+function expoButton(preview, request, canAsk) {
   const app = expoState(preview, request)
   if (!app) return ''
-  const left = () => {
-    const since = Date.parse(app.since ?? '')
-    return Number.isNaN(since)
-      ? EXPO_MINUTES
-      : Math.max(1, EXPO_MINUTES - Math.floor((Date.now() - since) / 60000))
-  }
-  const [tone, icon, word] = {
-    none: ['off', 'phone', 'Expo Go · pas de version'],
-    building: ['wait', 'hourglass', `Expo Go · ~${left()} min`],
-    ready: app.behind
-      ? ['wait', 'refresh', 'Expo Go · version précédente']
-      : ['ready', 'phone', 'Expo Go · prête'],
-    cutting: ['gone', 'trash', 'Expo Go · coupure'],
-    cut: ['off', 'phone', 'Expo Go · coupée'],
-    failed: ['bad', 'cross', 'Expo Go · échec'],
-  }[app.state]
-  const url = app.state === 'cutting' ? '' : app.url
+  if (expoUrl(app))
+    return `<a class="btn expo-open" href="${escape(app.url)}" aria-label="Ouvrir dans Expo Go">${ico('phone')}Expo</a><a class="btn expo-scan" href="${escape(app.qr)}" target="_blank" rel="noreferrer" aria-label="Code QR pour Expo Go">${ico('phone')}Expo · code QR</a>`
+  if (expoBusy(app))
+    return `<span class="btn off" aria-disabled="true">${app.state === 'cutting' ? 'Coupure Expo' : `Expo · ~${expoLeft(app)} min`}</span>`
+  if (!canAsk) return ''
+  return `<form method="post" action="/pr/${pathOf(preview)}" class="bar-form"><button name="expo" value="publish" class="btn">${ico('phone')}${app.state === 'failed' ? 'Réessayer Expo' : 'Générer Expo'}</button></form>`
+}
+
+/** What the button cannot say: a newer version on its way or failed, or the
+ * preview the app needs that does not run. */
+function expoNote(preview, request) {
+  const app = expoState(preview, request)
+  if (!app) return ''
+  const line = (tone, icon, text) => note('note expo-note', tone, icon, text)
+  if (app.state === 'failed')
+    return line('bad', 'cross', "L'app Expo n'a pas pu être publiée.")
+  if (!expoUrl(app)) return ''
+  if (app.state === 'building')
+    return line(
+      'wait',
+      'hourglass',
+      `Expo : nouvelle version dans ~${expoLeft(app)} min.`,
+    )
+  if (app.needsPreview && preview.state !== 'up')
+    return line('off', 'phone', "Pour l'app Expo, lance d'abord l'aperçu.")
+  return ''
+}
+
+/** Its row in the open part of a card: which version, « Régénérer » and
+ * « Couper ». */
+function expoRow(preview, request, canAsk) {
+  const app = expoState(preview, request)
+  if (!app || !expoUrl(app)) return ''
   const ask = (what, name, text) =>
     `<button name="expo" value="${what}" class="tool">${ico(name)}${text}</button>`
-  const tools = expoBusy(app)
-    ? ''
-    : url
-      ? ask(
-          'publish',
-          'refresh',
-          app.state === 'failed' ? 'Réessayer' : 'Régénérer',
-        ) + ask('cut', 'cross', 'Couper')
-      : ask('publish', 'play', app.state === 'failed' ? 'Réessayer' : 'Générer')
-  const alone = url && app.needsPreview && preview.state !== 'up'
-  return `<section class="expo" aria-label="App dans Expo Go">
-      <p class="expo-state">${chip(tone, icon, word)}${url && app.commit ? `<span class="meta">${app.commit}</span>` : ''}</p>
-      ${url ? `<a class="btn small" href="${escape(url)}">${ico('phone')}Ouvrir dans Expo</a>` : ''}
-      ${url || tools ? `<form method="post" action="/pr/${pathOf(preview)}" class="expo-tools">${url ? `<a class="tool expo-qr" href="${escape(app.qr)}" target="_blank" rel="noreferrer">Code QR ${ico('open')}</a>` : ''}${tools}</form>` : ''}
-      ${alone ? '<p class="expo-note">L\'app se connecte à cet aperçu : il doit être en marche pour qu\'elle réponde.</p>' : ''}
-    </section>`
+  return `<form method="post" action="/pr/${pathOf(preview)}" class="set-row expo-row">
+        <span>App Expo${app.commit ? ` <code>${app.commit}</code>` : ''}${app.behind ? ' · version précédente' : ''}</span>
+        ${canAsk && !expoBusy(app) ? `<span class="expo-tools">${ask('publish', 'refresh', 'Régénérer')}${ask('cut', 'cross', 'Couper')}</span>` : ''}
+      </form>`
 }
+
+/** The link that opens the rest of a card: « Réglages » among the tools on a
+ * wide screen, three dots at the end of the buttons on a phone. */
+const moreLink = (preview, open, cls, text) =>
+  `<a class="${cls}" href="${cardLink(preview, open ? '' : 'reglages')}" aria-expanded="${open}"${text ? '' : ' aria-label="Plus"'}>${ico(text ? 'settings' : 'more')}${text}</a>`
 
 /** « Arrêter »: a quiet button of the bar, which frees the preview's place. */
 const stopTool = (preview, word) =>
@@ -796,7 +823,10 @@ const stopTool = (preview, word) =>
 /** The settings of a card, open: one named row each. Its look (a choice when
  * its project offers several), the demo sign-in, fresh demo data (confirmed
  * first). */
-function settings(preview, { action, looks, chosen, auto, confirmReset }) {
+function settings(
+  preview,
+  { action, looks, chosen, auto, confirmReset, extra },
+) {
   const look =
     looks.length < 2
       ? `<span class="set-value">${escape(chosen?.label ?? '')}</span>`
@@ -807,6 +837,7 @@ function settings(preview, { action, looks, chosen, auto, confirmReset }) {
           )
           .join('')}</form>`
   return `<section class="settings" aria-label="Réglages">
+      ${extra}
       ${chosen ? `<div class="set-row"><span>Apparence</span>${look}</div>` : ''}
       <form method="post" action="${action}" class="set-row">
         <span>Connexion démo automatique</span>
@@ -824,9 +855,10 @@ function settings(preview, { action, looks, chosen, auto, confirmReset }) {
 }
 
 // A card that can be opened: what it is on top (.card-main), then its bar of
-// actions (.card-bar). Two real buttons only, the ones that count: « Ouvrir »
-// and, when it is to validate, « Fusionner ». The rest are quiet links at the
-// end of the bar: how to test, fix, settings. The settings open under the bar
+// actions (.card-bar). Only what opens or decides is a button, on one line:
+// « Ouvrir », « Expo » and, when it is to validate, « Fusionner ». The rest
+// are quiet links at the end of the bar: how to test, fix, settings, stop. On
+// a phone they are folded behind the three dots, but for « Tester ». The settings open under the bar
 // through the address (?reglages=), like a confirmation, so they also work
 // without the script.
 function card(
@@ -845,7 +877,12 @@ function card(
   },
 ) {
   if (preview.state !== 'up')
-    return waitingCard(preview, project, request, { confirmStart, last })
+    return waitingCard(preview, project, request, {
+      confirmStart,
+      last,
+      openSettings,
+      mergeEnabled,
+    })
   const stopping = askPending(preview, request) === 'off'
   // A look asked before that is no longer offered: the running one.
   const look = looks.some((l) => l.value === request.look)
@@ -857,23 +894,27 @@ function card(
   const open = openSettings || confirmReset
   const decision = review(preview, request, { confirmMerge, mergeEnabled })
   return `
-  <article class="card" id="${keyOf(preview)}">
+  <article class="card${open ? ' open' : ''}" id="${keyOf(preview)}">
     <div class="card-main">
     ${cardTop(preview, project)}
     ${cardText(preview)}
     ${decision.outcome ?? ''}
+    ${expoNote(preview, request)}
     ${busy || stopping ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${stopping ? 'Arrêt demandé…' : 'Application en cours…'}</p>` : ''}
     </div>
-    ${expoLine(preview, request)}
     ${
       decision.confirm ??
       `<div class="card-bar">
-      <a class="btn primary" href="${escape(outLink(preview.url, userAgent))}">Ouvrir ${ico('open')}</a>
-      ${decision.slot}
+      <div class="acts">
+        <a class="btn primary" href="${escape(outLink(preview.url, userAgent))}">Ouvrir ${ico('open')}</a>
+        ${expoButton(preview, request, mergeEnabled)}
+        ${decision.slot}
+        ${moreLink(preview, open, 'btn plus', '')}
+      </div>
       <div class="tools">
         ${steps(preview)}
         <a class="tool" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>
-        <a class="tool" href="${cardLink(preview, open ? '' : 'reglages')}" aria-expanded="${open}">${ico('settings')}Réglages</a>
+        ${moreLink(preview, open, 'tool wide', 'Réglages')}
         ${stopping ? '' : stopTool(preview, 'Arrêter')}
       </div>
     </div>`
@@ -886,6 +927,7 @@ function card(
             chosen,
             auto,
             confirmReset,
+            extra: expoRow(preview, request, mergeEnabled),
           })
         : ''
     }
@@ -947,7 +989,7 @@ ${HEAD_ICONS}
     <div class="dock"><div class="row ${canMerge ? 'lead' : 'one'}">
       <a class="btn primary" href="${escape(outLink(preview.url, userAgent))}">Ouvrir l'aperçu ${ico('open')}</a>
       ${canMerge ? `<a class="btn merge" href="${cardLink(preview, 'merge')}">${ico('merge')}Fusionner</a>` : ''}
-    </div>${app?.url && !['cutting', 'cut'].includes(app.state) ? `<a class="btn dock-expo" href="${escape(app.url)}">${ico('phone')}Ouvrir dans Expo</a>` : ''}</div>
+    </div>${app?.url && !['cutting', 'cut'].includes(app.state) ? `<a class="btn dock-expo expo-open" href="${escape(app.url)}">${ico('phone')}Ouvrir dans Expo</a>` : ''}</div>
   </main>
 </div>
 </body>
@@ -963,7 +1005,9 @@ export function projectsOf(index) {
     .map((p) => ({
       name: p.name,
       label: String(p.label || p.name).slice(0, 30),
-      logo: LOGO_TYPES[logoExtension(p)] ? p.logo : '',
+      logo: LOGO_TYPES[logoExtension(p)]
+        ? p.logo + (/^[0-9a-f]{8}$/.test(p.logoHash) ? `?v=${p.logoHash}` : '')
+        : '',
       looks: looksOf(p),
       previews: index.previews.filter((preview) => preview.project === p.name),
     }))

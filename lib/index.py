@@ -1,5 +1,5 @@
 # One project's part of the index: its previews and the looks they can take.
-import glob, json, os, re, time
+import glob, hashlib, json, os, re, time
 root, domain, repo = os.environ["PREVIEWS_DIR"], os.environ["DOMAIN"], os.environ["REPO"]
 project, project_label = os.environ["PROJECT"], os.environ["LABEL"]
 # The looks offered on the panel, in order: value and label.
@@ -186,7 +186,16 @@ for p in previews:
 # Those with a preview first, then those that wait, then the rest.
 waiting = ("queued", "building", "build-failed", "no-image")
 previews.sort(key=lambda p: ((p["state"] == "idle") * 2 + (p["state"] in waiting), not p["visual"], -p["number"]))
-part = {"name": project, "label": project_label, "logo": os.environ["LOGO"], "looks": looks, "previews": previews}
+# Its hash goes in the logo's address: browsers keep an image, a new one shows
+# at once.
+logo_hash = ""
+if os.environ["LOGO"]:
+    try:
+        with open(os.path.join(os.environ["PUBLIC_DIR"], "logos", os.environ["LOGO"]), "rb") as f:
+            logo_hash = hashlib.sha256(f.read()).hexdigest()[:8]
+    except OSError:
+        pass
+part = {"name": project, "label": project_label, "logo": os.environ["LOGO"], "logoHash": logo_hash, "looks": looks, "previews": previews}
 tmp = os.path.join(root, ".index.json.tmp")
 with open(tmp, "w") as f:
     json.dump(part, f, ensure_ascii=False)

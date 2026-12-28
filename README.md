@@ -19,7 +19,7 @@ sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
 - **Le serveur vient chercher** : aucun workflow n'a de clé du serveur. Le moteur et les réglages viennent du `main` de ce dépôt, les fichiers Docker du `main` du projet. Une PR n'apporte que des images.
 - **À la demande** : le panneau liste toutes les PR ouvertes du dépôt. Celles qui attendent le propriétaire (`visuel`, `à-valider`) démarrent seules ; les autres par « Lancer l'aperçu ». « Arrêter » retire un aperçu et libère sa place (`PREVIEW_AUTO_START` : `review`, `all` ou `none`).
 - **Places** : 3 aperçus au plus démarrent seuls (`MAX_PREVIEWS`) : un par projet d'abord, puis les PR `visuel`, puis les plus récentes. Ceux lancés à la main passent au-delà, jusqu'à 6 en tout (`MAX_RUNNING`) ; au plafond, la demande la plus ancienne attend une place.
-- **L'app dans Expo Go** : chaque carte d'un projet qui a une app mobile a « Ouvrir dans Expo », « Régénérer » et « Couper », ou « Générer » quand il n'y a pas de version. Le serveur n'a pas de jeton Expo : il lit l'adresse dans le commentaire du workflow du projet et lui demande de publier ou d'effacer, avec le jeton de fusion.
+- **L'app dans Expo Go** : chaque carte d'un projet qui a une app mobile a un bouton « Expo » (sur ordinateur, le code QR) ou « Générer Expo » ; « Régénérer » et « Couper » sont dans ses réglages. Le serveur n'a pas de jeton Expo : il lit l'adresse dans le commentaire du workflow du projet et lui demande de publier ou d'effacer, avec le jeton de fusion. Sans jeton valable, les liens restent mais rien ne se demande.
 - **Isolement** : réseau `previews`, jamais celui de la production, et `lib/check-compose-policy.sh` refuse toute configuration qui donnerait l'hôte à un conteneur.
 - **Mise à jour** : le serveur suit le `main` de ce dépôt (`bin/update`, toutes les 5 minutes au plus). **Fusionner ici, c'est déployer** : `main` doit être protégé. Seuls les fichiers de `systemd/` se copient à la main.
 
@@ -29,14 +29,14 @@ sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `bin/`                          | `apercus` (le moteur), `update` et `install`                                                                            |
 | `lib/`                          | ce que le moteur appelle : lecture des PR, places, liste, contrôle                                                      |
-| `projects/`                     | un `.conf`, un `.env` et un logo par projet                                                                             |
+| `projects/`                     | un `.conf` et un `.env` par projet                                                                                      |
 | `panel/`                        | le panneau : une page Node sans dépendance, sans secret, sans Docker, son script (`panel.js`) et ses polices (`fonts/`) |
 | `systemd/`                      | les minuteurs du serveur                                                                                                |
 | `.github/workflows/preview.yml` | le workflow commun des projets                                                                                          |
 
 ## Ajouter un projet
 
-1. **Ici**, `projects/<nom>.conf` et `projects/<nom>.env`, sur le modèle de `capi` ou de `temply` (sans données de démo). Le nom : lettres minuscules et chiffres, sans tiret. Le logo est facultatif : `projects/<nom>.svg` ou `.png`, carré ; sans lui, son onglet montre la première lettre.
+1. **Ici**, `projects/<nom>.conf` et `projects/<nom>.env`, sur le modèle de `capi` ou de `temply` (sans données de démo). Le nom : lettres minuscules et chiffres, sans tiret. Son logo : `LOGO_FILE=<chemin .svg ou .png dans le projet>` dans le `.conf`, avec son propre fond (il se pose aussi sur du noir), relu sur son `main` toutes les dix minutes ; sans lui, son onglet montre la première lettre.
 2. **Dans le projet**, un `docker-compose.preview.yml` par-dessus celui de production : aucun port, service `web` sur le réseau `previews` sous le nom `<nom>-pr-${PREVIEW_NUMBER}-web`, base de démo.
 3. **Dans le projet**, `.github/workflows/preview.yml` :
 

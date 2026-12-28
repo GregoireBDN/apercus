@@ -18,7 +18,7 @@
 #
 # A project is projects/<name>.conf (what it is: repository, images, compose
 # files, commands), projects/<name>.env (its previews' `.env` template) and, if any,
-# its logo, projects/<name>.svg or .png.
+# a logo of its own here, projects/<name>.svg or .png, instead of LOGO_FILE's.
 # A preview is the compose project <name>-pr-<n> in $ROOT/<name>/pr-<n>, at
 # https://<name>-pr-<n>.$DOMAIN. Only pull requests from the project's own
 # repository (never a fork) get one; every open one is listed on the panel.
@@ -172,7 +172,7 @@ load_project() {
   LABEL=$1 REPO='' REGISTRY='' IMAGES='' SERVICES='' COMPOSE_FILES=() VERSION_VARS=''
   SETUP=() RESET='' HEALTH_SERVICE=web HEALTH_URL=http://localhost:3000/api/health
   FORBIDDEN_ALIASES='' FORBIDDEN_SERVICES='' LOOKS='local=Dév' DEFAULT_LOOK=local
-  MOBILE_WORKFLOW='' PREVIEW_WORKFLOW=preview.yml MAIN_BRANCH=main
+  LOGO_FILE='' MOBILE_WORKFLOW='' PREVIEW_WORKFLOW=preview.yml MAIN_BRANCH=main
   # shellcheck source=/dev/null
   source "$PROJECTS_DIR/$1.conf"
   project_paths "$1"
@@ -588,23 +588,27 @@ expo_lib() {
 }
 
 # read_expo — what the project's phone app workflow published and is doing.
-# Only with the token: these two lists change often, and GitHub gives 60
-# answers an hour without one, which the pull request list needs. An
+# Without a token that works, only the comments, every five minutes at most:
+# GitHub gives 60 answers an hour then, which the pull request list needs. The
+# links stay; what is on its way is not told, and nothing can be asked. An
 # unreadable answer keeps the previous one. PREVIEW_RUNS_DIR replaces the API
 # (tests).
 read_expo() {
-  local token
+  local token comments="/repos/$REPO/issues/comments?sort=updated&direction=desc&per_page=100"
   [[ -n $MOBILE_WORKFLOW ]] || return 0
   token=$(github_env GITHUB_TOKEN)
   if [[ -n ${PREVIEW_RUNS_DIR:-} ]]; then
     mkdir -p "$CACHE_DIR"
     cp "$PREVIEW_RUNS_DIR/$PROJECT-comments.json" "$CACHE_DIR/comments.json" 2>/dev/null || true
     cp "$PREVIEW_RUNS_DIR/$PROJECT-mobile-runs.json" "$CACHE_DIR/mobile-runs.json" 2>/dev/null || true
-  elif [[ -n $token ]]; then
-    github_get comments "/repos/$REPO/issues/comments?sort=updated&direction=desc&per_page=100" "$token" >/dev/null ||
-      log "$PROJECT: could not read the comments"
+  elif [[ -n $token ]] &&
+    github_get comments "$comments" "$token" >/dev/null; then
     github_get mobile-runs "/repos/$REPO/actions/workflows/$MOBILE_WORKFLOW/runs?per_page=30" "$token" >/dev/null ||
       log "$PROJECT: could not read the phone app's runs"
+  elif [[ -z $(find "$CACHE_DIR/.comments-read" -mmin -5 2>/dev/null) ]]; then
+    mkdir -p "$CACHE_DIR"
+    touch "$CACHE_DIR/.comments-read"
+    github_get comments "$comments" >/dev/null || log "$PROJECT: could not read the comments"
   fi
   expo_lib read
 }
@@ -734,17 +738,37 @@ apply_project() {
   return "$failed"
 }
 
-# publish_logo — the project's logo (projects/<name>.svg or .png, optional),
-# where the panel serves it from. Prints its file name.
+# fetch_logo — the project's own logo (LOGO_FILE, svg or png) from its main
+# branch, every ten minutes at most: a new one shows by itself. What is not an
+# image, or not reachable, keeps the previous copy.
+fetch_logo() {
+  local extension=${LOGO_FILE##*.} target tmp
+  [[ $LOGO_FILE == *.svg || $LOGO_FILE == *.png ]] || return 0
+  target=$PREVIEWS_DIR/.logo.$extension
+  tmp=$target.tmp
+  [[ -z $(find "$PREVIEWS_DIR/.logo-read" -mmin -10 2>/dev/null) ]] || return 0
+  touch "$PREVIEWS_DIR/.logo-read"
+  if [[ $GITHUB_RAW == /* ]]; then
+    cp "$GITHUB_RAW/$REPO/$MAIN_BRANCH/$LOGO_FILE" "$tmp" 2>/dev/null
+  else
+    curl -fsS --max-time 30 --max-filesize 300000 -o "$tmp" "$GITHUB_RAW/$REPO/$MAIN_BRANCH/$LOGO_FILE" </dev/null
+  fi && if [[ $extension == svg ]]; then grep -q '<svg' "$tmp"; else [[ $(head -c 4 "$tmp" | tail -c 3) == PNG ]]; fi &&
+    mv -f "$tmp" "$target" && return 0
+  rm -f "$tmp"
+  log "$PROJECT: could not read its logo"
+}
+
+# publish_logo — the project's logo (projects/<name>.svg or .png, else the one
+# fetch_logo read), where the panel serves it from. Prints its file name.
 publish_logo() {
-  local extension target
+  local source extension target
   [[ -d $PUBLIC_DIR ]] || return 0
   mkdir -p "$PUBLIC_DIR/logos"
-  for extension in svg png; do
-    [[ -f $PROJECTS_DIR/$PROJECT.$extension ]] || continue
+  for source in "$PROJECTS_DIR/$PROJECT".{svg,png} "$PREVIEWS_DIR/.logo".{svg,png}; do
+    [[ -f $source ]] || continue
+    extension=${source##*.}
     target=$PUBLIC_DIR/logos/$PROJECT.$extension
-    cmp -s "$PROJECTS_DIR/$PROJECT.$extension" "$target" ||
-      install -m 644 "$PROJECTS_DIR/$PROJECT.$extension" "$target" || return 0
+    cmp -s "$source" "$target" || install -m 644 "$source" "$target" || return 0
     echo "$PROJECT.$extension"
     return 0
   done
@@ -752,7 +776,7 @@ publish_logo() {
 
 # write_index — this project's part of the index, then the whole of it.
 write_index() {
-  PREVIEWS_DIR=$PREVIEWS_DIR PROJECT=$PROJECT LABEL=$LABEL LOGO=$(publish_logo) META=$PULLS_META DOMAIN=$DOMAIN REPO=$REPO \
+  PREVIEWS_DIR=$PREVIEWS_DIR PROJECT=$PROJECT LABEL=$LABEL LOGO=$(publish_logo) PUBLIC_DIR=$PUBLIC_DIR META=$PULLS_META DOMAIN=$DOMAIN REPO=$REPO \
     BUILDS=$BUILDS MOBILE_WORKFLOW=$MOBILE_WORKFLOW REVIEW_LABELS=$REVIEW_LABELS THREAD_LINK_PATTERN=$THREAD_LINK_PATTERN \
     LOOKS=$LOOKS DEFAULT_LOOK=$DEFAULT_LOOK python3 -I "$LIB/index.py"
   merge_index
@@ -953,6 +977,7 @@ sync() {
   # starts.
   each mark || failed=1
   each read_expo || failed=1
+  each fetch_logo || failed=1
   write_indexes
   each clean || failed=1
   write_indexes

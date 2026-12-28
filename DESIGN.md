@@ -73,6 +73,7 @@ Un seul jeu, dessiné pour le panneau et écrit dans la page (`<svg class="ico">
 | coche, sablier, lecture, boucle, croix, corbeille | les états                                                |
 | clé                                               | le jeton de fusion                                       |
 | téléphone                                         | l'app mobile, dans Expo Go                               |
+| trois points                                      | le reste d'une carte, sur un téléphone                   |
 
 Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le retour et l'ouverture d'une étape, qui ont un `aria-label`.
 
@@ -86,11 +87,10 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 
 1. Où ça en est : l'état à gauche, le repère (`#1388 · a1b2c3d`) à droite.
 2. Ce que c'est : le titre, sa phrase.
-3. Son app mobile, si le projet en a une, sous un filet : l'état « Expo Go · prête » et son commit, « Ouvrir dans Expo » en bouton secondaire, puis « Régénérer » et « Couper » en liens discrets (« Générer » quand il n'y a rien à ouvrir). La version d'avant reste ouvrable pendant qu'une nouvelle se prépare. « Code QR » ne se montre que sur un ordinateur.
-4. Son bandeau d'actions, sur fond `fill` : deux vrais boutons au plus, « Ouvrir » et, quand c'est à valider, « Fusionner » (ou son état, grisé). Au bout du bandeau, en liens discrets : « Tester », « Corriger », « Réglages ».
-5. Les réglages, ouverts sous le bandeau par leur lien.
+3. Son bandeau d'actions, sur fond `fill`, une seule ligne de boutons : « Ouvrir », « Expo » si le projet a une app mobile (ou « Générer Expo »), et, quand c'est à valider, « Fusionner » (ou son état, grisé). « Expo » ouvre Expo Go sur un téléphone, le code QR sur un ordinateur. Au bout, en liens discrets : « Tester », « Corriger », « Réglages », « Arrêter ».
+4. Les réglages, ouverts sous le bandeau par leur lien. « Régénérer » et « Couper » l'app Expo y sont.
 
-Sur un téléphone, les deux boutons se partagent la première ligne du bandeau et les liens la seconde ; à partir de 720 px tout tient sur une ligne. Demander de fusionner remplace le bandeau par la question. Une carte qu'on ne peut pas ouvrir s'arrête à l'étape 3, avec sa jauge ; en échec, son bandeau porte « Corriger » et « GitHub ».
+Sur un téléphone, les boutons font `tap` (44 px), sans icône, et les liens discrets se replient derrière les trois points, sauf « Tester ». À partir de 720 px tout tient sur une ligne. Demander de fusionner remplace le bandeau par la question. Une carte qu'on ne peut pas ouvrir s'arrête à l'étape 2, avec sa jauge ; en échec, son bandeau porte « Corriger » et « GitHub ».
 
 ## Les places et les aperçus à la demande
 

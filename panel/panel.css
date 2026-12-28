@@ -366,14 +366,42 @@ ul {
 }
 .card-bar {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-2);
-  align-items: center;
+  gap: var(--space-1) var(--space-2);
   padding: var(--space-3) var(--space-4);
   background: var(--fill);
 }
-.card-bar > .btn:first-child:nth-last-child(2) {
-  grid-column: 1 / -1;
+.card-bar.asking {
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+  align-items: center;
+}
+/* Sur un téléphone : les boutons sur une ligne, moins hauts et sans leurs
+   icônes, puis les trois points. */
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.acts .btn {
+  flex: 1 1 auto;
+  min-height: var(--tap);
+  padding: 0 10px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.acts .btn .ico {
+  display: none;
+}
+.acts .btn.plus {
+  flex: 0 0 var(--tap);
+  padding: 0;
+  margin-left: auto;
+}
+.btn.plus .ico {
+  display: block;
+}
+.btn.plus[aria-expanded='true'] {
+  box-shadow: inset 0 0 0 2px var(--ink);
 }
 .card-bar .btn:not(.primary, .merge, .off) {
   background: var(--surface);
@@ -382,10 +410,15 @@ ul {
   box-shadow: inset 0 0 0 1px var(--edge-strong);
 }
 .tools {
-  grid-column: 1 / -1;
   display: flex;
-  justify-content: space-between;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  margin-bottom: calc(-1 * var(--space-2));
+}
+.tool.wide,
+.card:not(.open) .tools:not(:has(.test)),
+.card:not(.open) .tools > :not(.test) {
+  display: none;
 }
 .tool {
   display: inline-flex;
@@ -414,9 +447,6 @@ ul {
 .tool-form {
   display: contents;
 }
-.bar-form .btn {
-  grid-column: 1 / -1;
-}
 button.tool {
   border: 0;
   background: none;
@@ -432,53 +462,24 @@ button.tool {
   background: none;
   padding-top: 0;
 }
-/* Sans aperçu : le bouton et le lien sur une ligne, la liste peut être longue. */
-.card.without .card-bar:not(.asking) {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-.card.without .bar-form .btn,
-.card.without .tools {
-  grid-column: auto;
-}
-.card.without .card-bar > .tools:only-child {
-  grid-column: 1 / -1;
-}
 .card.without .card-bar .btn:not(.primary) {
   background: var(--fill);
 }
-/* L'app du téléphone, ouverte dans Expo Go : son état, « Ouvrir dans Expo »,
-   puis ses liens discrets. Un filet la sépare de ce que dit la carte. */
-.expo {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--edge);
+/* « Expo » ouvre Expo Go sur un téléphone, le code à scanner ailleurs. */
+.btn.expo-scan {
+  display: none;
 }
-/* Rien à ouvrir : l'état et son lien sur une ligne. */
-.expo:not(:has(> .btn)) {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-}
-.expo-state {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+@media (hover: hover) {
+  .btn.expo-open {
+    display: none;
+  }
+  .btn.expo-scan {
+    display: inline-flex;
+  }
 }
 .expo-tools {
   display: flex;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-.expo-note {
-  color: var(--muted);
-  font: 400 13px/17px var(--font-sans);
-}
-/* Sur le téléphone, « Ouvrir dans Expo » suffit : pas de code à scanner. */
-@media (hover: none) {
-  .expo-qr {
-    display: none;
-  }
+  gap: var(--space-3);
 }
 .dock-expo {
   width: 100%;
@@ -515,23 +516,43 @@ button.tool {
   padding: var(--space-4);
   gap: var(--space-3);
 }
+/* Les plus petits téléphones : tout reste sur une ligne. */
+@container (max-width: 310px) {
+  .acts {
+    gap: 4px;
+  }
+  .acts .btn {
+    padding: 0 4px;
+    font-size: 14px;
+  }
+}
 @container (min-width: 720px) {
   .card-bar {
-    grid-template-columns: 200px 200px minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
   }
-  .card-bar > .btn:first-child:nth-last-child(2) {
-    grid-column: 1;
+  .acts .btn {
+    min-width: 140px;
+    min-height: var(--control);
+    font-size: 16px;
   }
-  .bar-form .btn {
-    grid-column: 1;
+  .acts .btn .ico {
+    display: block;
   }
-  .card.without .card-bar:not(.asking) {
-    grid-template-columns: 240px minmax(0, 1fr);
+  .acts .btn.plus {
+    display: none;
   }
-  .tools {
-    grid-column: -2;
+  .card .tools.tools.tools,
+  .card .tools.tools > .tool {
+    display: flex;
+  }
+  .card .tools.tools > .tool-form {
+    display: contents;
+  }
+  .tools.tools {
+    margin-bottom: 0;
+    grid-column: 2;
     justify-content: flex-end;
-    gap: var(--space-4);
   }
   .card-bar.asking {
     grid-template-columns: minmax(0, 1fr) 200px 200px;
@@ -541,22 +562,6 @@ button.tool {
   }
   .summary {
     max-width: 68ch;
-  }
-  .expo:has(> .btn) {
-    grid-template-columns: 1fr auto auto;
-    align-items: center;
-    gap: var(--space-2) var(--space-4);
-  }
-  .expo-state {
-    justify-content: flex-start;
-    grid-column: 1;
-  }
-  .expo-tools {
-    grid-column: -2;
-    gap: var(--space-4);
-  }
-  .expo-note {
-    grid-column: 1 / -1;
   }
 }
 .card.gone {

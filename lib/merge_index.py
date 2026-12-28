@@ -18,7 +18,7 @@ for name in sys.argv[1:]:
     try:
         with open(os.path.join(os.environ["ROOT"], name, ".index.json")) as f:
             part = json.load(f)
-        projects.append({"name": part["name"], "label": part["label"], "logo": part["logo"], "looks": part["looks"]})
+        projects.append({"name": part["name"], "label": part["label"], "logo": part["logo"], "logoHash": part.get("logoHash", ""), "looks": part["looks"]})
         previews += part["previews"]
     except (OSError, ValueError, KeyError, TypeError):
         continue

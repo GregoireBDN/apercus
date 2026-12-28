@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks are strings evaluated later by `check` (single quotes on purpose).
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016,SC2034
 # Tests the phone apps of the pull requests (lib/expo.py, read_expo and
 # apply_expo of bin/apercus): what the index says of GitHub's comments and
 # runs, and what is sent when the panel asks. No Docker, network or server.
@@ -28,6 +28,7 @@ SHIM
 chmod +x "$work/bin/"*
 export SENT=$work PATH="$work/bin:$PATH" APERCUS_ROOT=$srv
 export PREVIEW_PULLS_DIR=$work/pulls PREVIEW_RUNS_DIR=$work/runs PREVIEW_AUTO_START=none
+export PREVIEW_GITHUB_RAW=$work/raw
 echo 204 >"$work/code"
 printf 'GITHUB_TOKEN=test-token-0123\n' >"$srv/github.env"
 
@@ -141,6 +142,40 @@ echo "# GitHub lists the last comments only"
 github 'comments, runs, pulls = [], [], range(3, 20)'
 run sync || true
 check "an app seen before is remembered, a closed one forgotten" '[[ $(expo 3 state) == ready ]] && ! grep -q "\"1\"" "$srv/capi/.expo.json"'
+
+echo "# a project's logo follows its main branch"
+logo() { python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["projects"][0]; print(p["logo"], p["logoHash"])' "$srv/public/index.json"; }
+from=$work/raw/GregoireBDN/capi/main/apps/web/public/brand
+mkdir -p "$from"
+echo '<svg>1</svg>' >"$from/capi-icone.svg"
+rm -f "$srv/capi/.logo-read"
+run sync || true
+first=$(logo)
+check "read and served" '[[ $first == "capi.svg "???????? ]] && cmp -s "$from/capi-icone.svg" "$srv/public/logos/capi.svg"'
+echo '<svg>2</svg>' >"$from/capi-icone.svg"
+run sync || true
+check "not asked again within ten minutes" '[[ $(logo) == "$first" ]]'
+touch -d '11 minutes ago' "$srv/capi/.logo-read"
+run sync || true
+check "a new one shows, at a new address" '[[ $(logo) != "$first" ]] && cmp -s "$from/capi-icone.svg" "$srv/public/logos/capi.svg"'
+echo '404: Not Found' >"$from/capi-icone.svg"
+touch -d '11 minutes ago' "$srv/capi/.logo-read"
+run sync || true
+check "what is not an image keeps the previous one" 'grep -q 2 "$srv/public/logos/capi.svg"'
+
+echo "# without a token: the links stay, five minutes apart"
+unset PREVIEW_RUNS_DIR
+cat >"$work/bin/curl" <<'SHIM'
+#!/usr/bin/env bash
+if [[ $* == *issues/comments* ]]; then echo "$*" >>"$SENT/reads"; fi
+while (($#)); do if [[ $1 == -o ]]; then cp "$SENT/runs/capi-comments.json" "$2"; fi; if [[ $1 == -D ]]; then : >"$2"; fi; shift; done
+echo 200
+SHIM
+github 'comments, pulls = [C(3, 1, commit="ddddddd")], range(3, 20)'
+rm -f "$srv/capi/.cache/"*
+run sync || true
+run sync || true
+check "read once for each project, the new commit told" '[[ $(grep -c "GregoireBDN/capi" "$work/reads") -eq 1 && $(expo 3 commit) == ddddddd ]]'
 
 if ((fails)); then
   cat "$work/log"
