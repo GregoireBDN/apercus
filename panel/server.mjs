@@ -4,9 +4,12 @@
 // project's previews, those waiting for the owner first. The apps are tabs
 // under the top bar, on every page; /app/<project> has one project's
 // previews. One card each, named in the owner's words (the pull request
-// body's « Aperçu » section): its state, « Ouvrir », « Fusionner », and the
-// rest behind three dots, one tile each (test, fix, stop, the phone app, the
-// demo sign-in and data). Plain HTML forms: what is open (the tiles, a
+// body's « Aperçu » section): its state and three dots on top, then one button
+// per thing it has: the server (« Démarrer le serveur », then « Ouvrir le
+// site » and what stops it) and the phone app (« Créer l'app Expo », then
+// « Ouvrir l'app » or its code, and what removes it), and « Fusionner ». The
+// rest is behind the dots, one tile each (test, fix, the demo sign-in and
+// data). Plain HTML forms: what is open (the tiles, a
 // confirmation) is in the address.
 //
 // Up to date at once: the page's only script (panel.js, served from here)
@@ -21,9 +24,9 @@
 // against its own allow-list and applies it. No Docker socket, secret or
 // database here.
 //
-// Asleep by default: a preview runs only while the owner uses it. « Ouvrir » on
-// one that is off asks the engine to wake it (`preview: { want, at }` in the
-// request file); on one that runs it goes through /ouvrir/<project>/<n>, which
+// Asleep by default: a preview runs only while the owner uses it. « Démarrer le
+// serveur » asks the engine to wake it (`preview: { want, at }` in the request
+// file); « Ouvrir le site » goes through /ouvrir/<project>/<n>, which
 // writes the time and goes on to the preview: the engine puts it back to sleep
 // `sleepAfter` seconds after the last one.
 //
@@ -36,9 +39,10 @@
 // comes back in the index. « Corriger » is a plain link to the pull
 // request's Claude thread, or to the pull request. Still no token here.
 //
-// The phone app: a project with one has tiles per card, behind the dots, that
-// open the pull request's app on the phone, and ask the engine to publish
-// or remove it (`expo: { id, do }` in the request file).
+// The phone app: a project with one has its own buttons on each card, apart
+// from the server's: they ask the engine to publish or remove the pull
+// request's app (`expo: { id, do }` in the request file) and open it, by its
+// link on a phone, by its code on a computer.
 //
 // How to test: /tester/<project>/<n> shows the « À tester » steps of the pull
 // request body, one numbered step per line, the expected result apart.
@@ -384,6 +388,8 @@ const ICONS = {
   stop: '<path d="M7 7h10v10H7z"/>',
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   phone: '<path d="M7 3h10v18H7zM11 17.5h2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  qr: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h-3zM20 17v3h-3"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M15 8l3 3"/>',
 }
 const ico = (name) =>
@@ -520,7 +526,7 @@ const STATES = {
 }
 const TRANSITIONS = new Set(['building', 'starting', 'removing'])
 // Off: a preview that sleeps, its data kept, or was never opened (`idle`).
-// « Ouvrir » starts it.
+// « Démarrer le serveur » starts it.
 const OFF = new Set(['asleep', 'idle'])
 // Not running: off, waiting for a place (`queued`), or without images for its
 // commit (`no-image`).
@@ -690,14 +696,14 @@ const openLink = (preview, userAgent, step) =>
 
 /** A card's top line: its state, then its mark (the pull request's number and
  * the commit it runs, a link to the pull request; on « Tout », its app's logo
- * first), and alone at the end what stops it while it runs. */
-function cardTop(preview, project, stop = '') {
+ * first), and alone at the end the three dots that open the rest (`more`). */
+function cardTop(preview, project, more = '') {
   const sha = validSha(preview.sha)
     ? `<span class="sha"> · ${preview.sha.slice(0, 7)}</span>`
     : ''
   return `<header class="card-top">
       ${stateTag(preview)}
-      <a class="meta" href="${escape(preview.pullUrl)}">${project ? logo(project) : ''}#${preview.number}${sha}</a>${stop}
+      <a class="meta" href="${escape(preview.pullUrl)}">${project ? logo(project) : ''}#${preview.number}${sha}</a>${more}
     </header>`
 }
 
@@ -714,9 +720,96 @@ function cardText(preview, withSummary = true) {
     </div>`
 }
 
+/** A greyed button: what is on its way, in the place of what cannot be asked
+ * meanwhile. */
+const offButton = (text) =>
+  `<span class="btn off" aria-disabled="true">${escape(text)}</span>`
+/** A button of a card's bar that asks one thing of the engine. `only`: its
+ * icon alone, a square at the end of its row, named for a screen reader. */
+const askButton = (preview, field, value, cls, inside, only = '') =>
+  `<form method="post" action="/pr/${pathOf(preview)}" class="bar-form"><button name="${field}" value="${value}" class="btn${cls}"${only ? ` aria-label="${only}"` : ''}>${inside}</button></form>`
+
+/** The server's row of a card's bar: « Démarrer le serveur » while it is off,
+ * then « Ouvrir le site » and the red square that stops it; greyed, what is on
+ * its way. `last`: every place is taken, starting asks first. */
+function serverRow(preview, request, { userAgent, last }) {
+  const ask = askPending(preview, request)
+  const stop = (name) =>
+    askButton(preview, 'preview', 'off', ' second', ico('stop'), name)
+  if (ask === 'off') return offButton('Arrêt…')
+  if (ask === 'on') return offButton('Démarrage…')
+  if (preview.state === 'up')
+    return `<a class="btn primary open" href="${escape(openLink(preview, userAgent))}">Ouvrir le site ${ico('open')}</a>${stop('Arrêter le serveur')}`
+  if (FAILURES.has(preview.state))
+    return `<a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>${stop('Arrêter le serveur')}`
+  if (OFF.has(preview.state))
+    return last
+      ? `<a class="btn start" href="${cardLink(preview, 'lancer')}">${ico('play')}Démarrer le serveur</a>`
+      : askButton(
+          preview,
+          'preview',
+          'on',
+          ' start',
+          `${ico('play')}Démarrer le serveur`,
+        )
+  if (preview.state === 'queued')
+    return offButton('En attente') + stop("Retirer de l'attente")
+  const word =
+    { building: 'Construction…', 'no-image': "Pas d'images" }[preview.state] ??
+    'Démarrage…'
+  return offButton(word) + stop('Arrêter le serveur')
+}
+
+/** The phone app's row, for a project that has one: « Créer l'app Expo », then
+ * « Ouvrir l'app » on a phone or its code to scan on a computer, whose browser
+ * cannot open Expo Go (panel.css shows one of the two), and the bin that
+ * removes it. `canAsk`: the token works. */
+function expoRow(preview, request, canAsk) {
+  const app = expoState(preview, request)
+  if (!app) return ''
+  if (app.state === 'cutting') return offButton('Suppression…')
+  if (expoUrl(app))
+    return (
+      `<a class="btn primary expo-open" href="${escape(app.url)}">Ouvrir l'app ${ico('open')}</a>` +
+      `<a class="btn primary expo-scan" href="${escape(app.qr)}" target="_blank" rel="noreferrer">${ico('qr')}Code QR</a>` +
+      (canAsk
+        ? askButton(
+            preview,
+            'expo',
+            'cut',
+            ' second',
+            ico('trash'),
+            "Supprimer l'app Expo",
+          )
+        : '')
+    )
+  if (app.state === 'building')
+    return offButton(`Création · ~${expoLeft(app)} min`)
+  if (!canAsk) return offButton('Jeton GitHub à renouveler')
+  return askButton(
+    preview,
+    'expo',
+    'publish',
+    ' start',
+    `${ico('plus')}${app.state === 'failed' ? "Réessayer l'app Expo" : "Créer l'app Expo"}`,
+  )
+}
+
+/** A card's bar: a row for its server, one for its phone app, and
+ * « Fusionner » (`slot`) when it is to validate. */
+function cardBar(preview, request, { userAgent, last, canAsk, slot = '' }) {
+  const row = (inside, cls = '') =>
+    inside ? `<div class="bar-row${cls}">${inside}</div>` : ''
+  return `<div class="card-bar">
+      ${row(serverRow(preview, request, { userAgent, last }))}
+      ${row(expoRow(preview, request, canAsk))}
+      ${row(slot, ' end')}
+    </div>`
+}
+
 /** A preview that does not run (off, building, starting, failed, being
- * removed): its state, number and title; « Ouvrir » starts one that is off;
- * minutes gone while it builds, a way out when it failed. */
+ * removed): its state, number and title; minutes gone while it builds, a way
+ * out when it failed. */
 function waitingCard(
   preview,
   project,
@@ -741,25 +834,15 @@ function waitingCard(
   else if (off && confirmStart && last) {
     // Every place taken: starting this one puts another back in the queue.
     bar = `<form method="post" action="${action}" class="card-bar asking">
-      <p>Toutes les places sont prises. Ouvrir celui-ci met en attente « ${escape(last.title)} » (#${last.number}).</p>
-      <a class="btn" href="${cardLink(preview)}">Annuler</a><button name="preview" value="on" class="btn primary">Ouvrir ${ico('open')}</button>
+      <p>Toutes les places sont prises. Démarrer celui-ci met en attente « ${escape(last.title)} » (#${last.number}).</p>
+      <a class="btn" href="${cardLink(preview)}">Annuler</a><button name="preview" value="on" class="btn primary">${ico('play')}Démarrer</button>
     </form>`
-  } else if (!removing) {
-    // What this card waits for: fix it, open it (which starts it), or stop it
-    // (take it out of the queue). The rest is behind the three dots.
-    let main = ''
-    if (failed)
-      main = `<a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>`
-    else if (off && !ask)
-      main =
-        (last
-          ? `<a class="btn primary" href="${cardLink(preview, 'lancer')}">Ouvrir ${ico('open')}</a>`
-          : `<form method="post" action="${action}" class="bar-form"><button name="preview" value="on" class="btn primary">Ouvrir ${ico('open')}</button></form>`) +
-        decision.slot
-    else if (!ask)
-      main = `<form method="post" action="${action}" class="bar-form"><button name="preview" value="off" class="btn">${ico('stop')}${preview.state === 'queued' ? 'Retirer' : 'Arrêter'}</button></form>`
-    bar = `<div class="card-bar">${main}${moreLink(preview, open)}</div>`
-  }
+  } else if (!removing)
+    bar = cardBar(preview, request, {
+      last,
+      canAsk: mergeEnabled,
+      slot: decision.slot,
+    })
   const waits = {
     on: 'Démarrage demandé…',
     off: 'Arrêt demandé…',
@@ -767,7 +850,7 @@ function waitingCard(
   return `
   <article class="card${preview.state === 'removing' ? ' gone' : ''}${without ? ' without' : ''}${open ? ' open' : ''}" id="${keyOf(preview)}">
     <div class="card-main">
-    ${cardTop(preview, project)}
+    ${cardTop(preview, project, removing ? '' : moreLink(preview, open))}
     ${cardText(preview, awaitsOwner(preview))}
     ${decision.outcome ?? ''}
     ${preview.state === 'building' ? meter(preview) : ''}
@@ -778,8 +861,6 @@ function waitingCard(
     ${
       open
         ? `<section class="settings" aria-label="Actions et réglages">
-      ${failed && !ask ? stopTile(preview) : ''}
-      ${expoOpenTile(preview, request)}
       ${expoTiles(preview, request, mergeEnabled)}
       ${linkTile('Voir sur GitHub', 'open', escape(preview.pullUrl))}
     </section>`
@@ -830,7 +911,7 @@ function expoNote(preview, request) {
       `Expo : nouvelle version dans ~${expoLeft(app)} min.`,
     )
   if (app.needsPreview && preview.state !== 'up')
-    return line('off', 'phone', "Pour l'app Expo, ouvre d'abord l'aperçu.")
+    return line('off', 'phone', "Pour l'app Expo, démarre d'abord le serveur.")
   return ''
 }
 
@@ -859,53 +940,28 @@ const askTile = (preview, field, value, name, icon, more) =>
     `<button name="${field}" value="${value}" class="btn small only" aria-label="${name}">${ico(icon)}</button>`,
     { form: `/pr/${pathOf(preview)}` },
   )
-/** « Arrêter » puts the preview to sleep: its data stays, its place is free. */
-const stopTile = (preview) =>
-  askTile(preview, 'preview', 'off', "Arrêter l'aperçu", 'stop')
-
-/** The same, in a running card's top line, beside its state. */
-const stopButton = (preview) =>
-  `<form method="post" action="/pr/${pathOf(preview)}" class="bar-form"><button name="preview" value="off" class="btn stop">${ico('stop')}Arrêter</button></form>`
-
-/** The phone app: it opens Expo Go on a phone, and the code to scan on a
- * computer, whose browser cannot (panel.css shows one of the two). */
-function expoOpenTile(preview, request) {
-  const app = expoState(preview, request)
-  if (!app || !expoUrl(app)) return ''
-  return (
-    linkTile('Ouvrir dans Expo', 'phone', escape(app.url), {
-      cls: ' expo-open',
-    }) +
-    linkTile('Code QR Expo', 'phone', escape(app.qr), {
-      cls: ' expo-scan',
-      out: true,
-    })
-  )
-}
-
-/** What can be asked of the phone app: publish it (again), cut it, or why
- * nothing can (`canAsk`: the token works). */
+/** Behind the dots: publish the phone app again when it has one (« en
+ * retard »: the pull request moved since), or why it cannot be asked. */
 function expoTiles(preview, request, canAsk) {
   const app = expoState(preview, request)
-  if (!app) return ''
-  const why = (text) =>
-    tile('App Expo', `<span class="tile-why">${text}</span>`, {
-      cls: ' double',
-    })
-  if (app.state === 'cutting') return why('Coupure en cours')
-  if (expoBusy(app)) return why(`Prête dans ~${expoLeft(app)} min`)
-  if (!canAsk) return why('Jeton GitHub à renouveler')
-  const publish = (name, more) =>
-    askTile(preview, 'expo', 'publish', name, 'refresh', more)
-  if (!expoUrl(app))
-    return publish(app.state === 'failed' ? 'Réessayer Expo' : 'Générer Expo')
-  return (
-    publish('Régénérer Expo', app.behind ? 'en retard' : '') +
-    askTile(preview, 'expo', 'cut', 'Couper Expo', 'cross')
+  if (!app || !expoUrl(app) || expoBusy(app)) return ''
+  if (!canAsk)
+    return tile(
+      'App Expo',
+      '<span class="tile-why">Jeton GitHub à renouveler</span>',
+      { cls: ' double' },
+    )
+  return askTile(
+    preview,
+    'expo',
+    'publish',
+    'Régénérer Expo',
+    'refresh',
+    app.behind ? 'en retard' : '',
   )
 }
 
-/** The three dots at the end of a card's bar: they open the rest of it. */
+/** The three dots at the end of a card's top line: they open the rest of it. */
 const moreLink = (preview, open) =>
   `<a class="btn plus" href="${cardLink(preview, open ? '' : 'reglages')}" aria-expanded="${open}" aria-label="Plus d'actions">${ico('more')}</a>`
 
@@ -951,12 +1007,12 @@ function settings(
     </section>`
 }
 
-// A card that can be opened: what it is on top (.card-main), then its bar
-// (.card-bar): « Ouvrir », « Fusionner » when it is to validate, and three
-// dots. Behind them, under the bar, one tile each: how to test, the phone app,
-// fix, then the settings. « Arrêter » is in the top line, beside the state it
-// changes. The tiles open through the address (?reglages=), like a
-// confirmation, so they also work without the script.
+// A card whose server runs: what it is on top (.card-main), the three dots at
+// the end of its first line, then its bar (.card-bar): the server's row, the
+// phone app's, and « Fusionner » when it is to validate. Behind the dots, under
+// the bar, one tile each: how to test, fix, then the settings. The tiles open
+// through the address (?reglages=), like a confirmation, so they also work
+// without the script.
 function card(
   preview,
   request,
@@ -993,7 +1049,7 @@ function card(
   return `
   <article class="card${open ? ' open' : ''}" id="${keyOf(preview)}">
     <div class="card-main">
-    ${cardTop(preview, project, stopping ? '' : stopButton(preview))}
+    ${cardTop(preview, project, moreLink(preview, open))}
     ${cardText(preview)}
     ${decision.outcome ?? ''}
     ${expoNote(preview, request)}
@@ -1001,11 +1057,11 @@ function card(
     </div>
     ${
       decision.confirm ??
-      `<div class="card-bar">
-      <a class="btn primary open" href="${escape(openLink(preview, userAgent))}">Ouvrir ${ico('open')}</a>
-      ${decision.slot}
-      ${moreLink(preview, open)}
-    </div>`
+      cardBar(preview, request, {
+        userAgent,
+        canAsk: mergeEnabled,
+        slot: decision.slot,
+      })
     }
     ${
       open
@@ -1017,7 +1073,6 @@ function card(
             confirmReset,
             actions: [
               testTile(preview),
-              expoOpenTile(preview, request),
               linkTile('Corriger', 'fix', escape(fixLink(preview))),
             ].join(''),
             expo: expoTiles(preview, request, mergeEnabled),

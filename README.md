@@ -17,11 +17,11 @@ sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
 ```
 
 - **Le serveur vient chercher** : aucun workflow n'a de clé du serveur. Le moteur et les réglages viennent du `main` de ce dépôt, les fichiers Docker du `main` du projet. Une PR n'apporte que des images.
-- **Éteints par défaut** : le panneau liste toutes les PR ouvertes du dépôt, et rien ne tourne sans le propriétaire. « Ouvrir » allume un aperçu, puis l'ouvre. Il s'éteint seul 2 h après la dernière ouverture (`PREVIEW_SLEEP_AFTER`, en secondes), ou tout de suite par « Arrêter ».
+- **Éteints par défaut** : le panneau liste toutes les PR ouvertes du dépôt, et rien ne tourne sans le propriétaire. « Démarrer le serveur » allume un aperçu, « Ouvrir le site » l'ouvre. Il s'éteint seul 2 h après la dernière ouverture (`PREVIEW_SLEEP_AFTER`, en secondes), ou tout de suite par le carré rouge.
 - **Éteint ne veut pas dire effacé** : les conteneurs sont arrêtés, sans mémoire ni processeur ; la base et les images restent, donc il se rallume sans tout refaire. Tout est effacé à la fermeture de la PR. Une nouvelle version poussée pendant qu'il dort est installée quand on le rouvre.
 - **Tout de suite** : une demande du panneau lance `bin/apercus apply` (`apercus-apply.path`), sans attendre les 30 s. Un arrêt n'attend même pas un déploiement en cours.
 - **Places** : 6 aperçus allumés au plus (`MAX_RUNNING`) ; au plafond, la demande la plus ancienne attend une place. `PREVIEW_AUTO_START=review` (les PR `visuel` ou `à-valider`) ou `all` en fait aussi démarrer seuls, 3 au plus (`MAX_PREVIEWS`) : un par projet d'abord, puis les PR `visuel`, puis les plus récentes.
-- **L'app dans Expo Go** : chaque carte d'un projet qui a une app mobile a, derrière ses trois points, « Ouvrir dans Expo » (sur ordinateur, le code QR) ou « Générer Expo », puis « Régénérer » et « Couper ». Le serveur n'a pas de jeton Expo : il lit l'adresse dans le commentaire du workflow du projet et lui demande de publier ou d'effacer, avec le jeton de fusion. Sans jeton valable, les liens restent mais rien ne se demande.
+- **L'app dans Expo Go** : chaque carte d'un projet qui a une app mobile a sa propre ligne, à part de celle du serveur : « Créer l'app Expo », puis « Ouvrir l'app » (sur ordinateur, « Code QR ») et la corbeille qui la supprime ; « Régénérer Expo » est derrière les trois points. Le serveur n'a pas de jeton Expo : il lit l'adresse dans le commentaire du workflow du projet et lui demande de publier ou d'effacer, avec le jeton de fusion. Sans jeton valable, les liens restent mais rien ne se demande.
 - **Isolement** : réseau `previews`, jamais celui de la production, et `lib/check-compose-policy.sh` refuse toute configuration qui donnerait l'hôte à un conteneur.
 - **Mise à jour** : le serveur suit le `main` de ce dépôt (`bin/update`, toutes les 5 minutes au plus). **Fusionner ici, c'est déployer** : `main` doit être protégé. Seuls les fichiers de `systemd/` se copient à la main.
 
@@ -89,7 +89,7 @@ Dans une PR, « ## Aperçu » donne son nom à la carte, et « ## À tester » s
 | Journal            | `journalctl -u apercus -n 50` (`ops`)                                                                                  |
 | Lancer maintenant  | `sudo systemctl start apercus` (`ops`)                                                                                 |
 | Retirer un aperçu  | `/srv/apercus/app/bin/apercus remove capi 12`                                                                          |
-| Réessayer un échec | sur le panneau, « Arrêter l'aperçu » puis « Ouvrir »                                                                   |
+| Réessayer un échec | sur le panneau, le carré rouge puis « Démarrer le serveur »                                                                 |
 | Expo Go en échec   | `journalctl -u apercus -u apercus-apply -n 50` (`ops`) : `403` veut dire que le jeton n'a pas « Contents » en écriture |
 | Tout arrêter       | `sudo systemctl disable --now apercus.timer` (`ops`)                                                                   |
 
