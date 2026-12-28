@@ -798,12 +798,12 @@ function expoNote(preview, request) {
   return ''
 }
 
-/** One setting, in its own tile: its name, its control right beside it.
+/** One setting, in its own tile: its name, its control at its end.
  * `form` makes the tile a form posting to that address. */
-const tile = (name, control, form = '') =>
+const tile = (name, control, form = '', cls = 'tile') =>
   form
-    ? `<form method="post" action="${form}" class="tile"><h4>${name}</h4><div class="tile-ctl">${control}</div></form>`
-    : `<div class="tile"><h4>${name}</h4><div class="tile-ctl">${control}</div></div>`
+    ? `<form method="post" action="${form}" class="${cls}"><h4>${name}</h4><div class="tile-ctl">${control}</div></form>`
+    : `<div class="${cls}"><h4>${name}</h4><div class="tile-ctl">${control}</div></div>`
 
 /** Its tiles in the open part of a card, « Régénérer » and « Couper », or why
  * they are not there. The tile's words are the button's: it holds its icon
@@ -812,7 +812,7 @@ function expoTiles(preview, request, canAsk) {
   const app = expoState(preview, request)
   if (!app || !expoUrl(app)) return ''
   const why = (text) =>
-    tile('App Expo', `<span class="tile-why">${text}</span>`)
+    tile('App Expo', `<span class="tile-why">${text}</span>`, '', 'tile double')
   if (expoBusy(app)) return why(`Prête dans ~${expoLeft(app)} min`)
   if (!canAsk) return why('Jeton GitHub à renouveler')
   const ask = (what, icon, text, more = '') =>
@@ -864,13 +864,14 @@ function settings(
   )
   const data = confirmReset
     ? tile(
-        'Effacer et recharger les données démo ?',
+        'Effacer et recharger la démo&nbsp;?',
         `<a class="btn small" href="${cardLink(preview, 'reglages')}">Annuler</a><button name="reset" value="confirm" class="btn small danger">Effacer</button>`,
         action,
+        'tile double',
       )
     : tile(
-        'Recharger les données démo',
-        `<a class="btn small only" href="${cardLink(preview, 'reset')}" aria-label="Recharger les données démo">${ico('refresh')}</a>`,
+        'Recharger la démo',
+        `<a class="btn small only" href="${cardLink(preview, 'reset')}" aria-label="Recharger la démo">${ico('refresh')}</a>`,
       )
   return `<section class="settings" aria-label="Réglages">
       ${signIn}

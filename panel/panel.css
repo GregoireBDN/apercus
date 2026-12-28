@@ -732,17 +732,17 @@ code {
 }
 
 /* ---- Les réglages, ouverts sous le bandeau ----------------------------
-   Une case par réglage, à la largeur de ce qu'elle contient : son nom, sa
-   commande juste à côté. Empilées sur un téléphone, commandes à droite. */
+   Une case par réglage, toutes de la même taille : son nom à gauche, sa
+   commande à droite. Empilées sur un téléphone, deux puis quatre par ligne
+   quand il y a la place. */
 .settings {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4) var(--space-4);
 }
 .tile {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
@@ -752,6 +752,7 @@ code {
   background: var(--ground);
 }
 .tile h4 {
+  flex: 1;
   margin: 0;
   font: 600 15px/21px var(--font-sans);
 }
@@ -777,15 +778,18 @@ code {
   color: var(--muted);
   font: 400 14px/18px var(--font-sans);
 }
-@container (max-width: 719px) {
-  .tile {
-    flex: 1 1 100%;
+@container (min-width: 560px) {
+  .settings {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .tile h4 {
-    flex: 1 1 110px;
+}
+@container (min-width: 880px) {
+  .settings {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-  .tile-ctl {
-    margin-left: auto;
+  /* Une question ou une raison : deux places. */
+  .tile.double {
+    grid-column: span 2;
   }
 }
 .seg {
