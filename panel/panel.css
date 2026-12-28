@@ -446,6 +446,44 @@ button.tool {
 .card.without .card-bar .btn:not(.primary) {
   background: var(--fill);
 }
+/* L'app du téléphone, ouverte dans Expo Go : son état, « Ouvrir dans Expo »,
+   puis ses liens discrets. Un filet la sépare de ce que dit la carte. */
+.expo {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--edge);
+}
+/* Rien à ouvrir : l'état et son lien sur une ligne. */
+.expo:not(:has(> .btn)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.expo-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.expo-tools {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.expo-note {
+  color: var(--muted);
+  font: 400 13px/17px var(--font-sans);
+}
+/* Sur le téléphone, « Ouvrir dans Expo » suffit : pas de code à scanner. */
+@media (hover: none) {
+  .expo-qr {
+    display: none;
+  }
+}
+.dock-expo {
+  width: 100%;
+  margin-top: var(--space-2);
+}
 /* Les places du serveur : une case par place, allumée quand un aperçu tourne. */
 .places {
   display: grid;
@@ -503,6 +541,22 @@ button.tool {
   }
   .summary {
     max-width: 68ch;
+  }
+  .expo:has(> .btn) {
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+  }
+  .expo-state {
+    justify-content: flex-start;
+    grid-column: 1;
+  }
+  .expo-tools {
+    grid-column: -2;
+    gap: var(--space-4);
+  }
+  .expo-note {
+    grid-column: 1 / -1;
   }
 }
 .card.gone {

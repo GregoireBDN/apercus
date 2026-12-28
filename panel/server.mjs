@@ -30,6 +30,10 @@
 // comes back in the index. « Corriger » is a plain link to the pull
 // request's Claude thread, or to the pull request. Still no token here.
 //
+// The phone app: a project with one has a line per card, « Expo Go », that
+// opens the pull request's app on the phone, and asks the engine to publish
+// or remove it (`expo: { id, do }` in the request file).
+//
 // How to test: /tester/<project>/<n> shows the « À tester » steps of the pull
 // request body, one numbered step per line, the expected result apart.
 //
@@ -165,6 +169,33 @@ export function testSteps(preview) {
     })
 }
 
+// The only address « Ouvrir dans Expo » may have: an update of Expo's, on the
+// channel of that pull request.
+const EXPO_ADDRESS =
+  /^exp:\/\/u\.expo\.dev\/([0-9a-f-]{36})\?runtime-version=(exposdk%3A[0-9.]{1,11})&channel-name=pr-([1-9][0-9]{0,5})$/
+const EXPO_STATES = ['none', 'building', 'ready', 'cutting', 'cut', 'failed']
+
+/** The phone app of a preview, checked again; null when its project has none.
+ * `url` opens it, `qr` is the same address as a picture drawn by Expo. */
+export function expoApp(preview) {
+  const expo = preview.expo
+  if (!expo || !EXPO_STATES.includes(expo.state)) return null
+  const parts = EXPO_ADDRESS.exec(String(expo.url ?? ''))
+  const mine = parts && parts[3] === String(preview.number)
+  return {
+    state: expo.state,
+    url: mine ? expo.url : '',
+    qr: mine
+      ? `https://qr.expo.dev/eas-update?projectId=${parts[1]}&runtimeVersion=${parts[2]}&channel=pr-${parts[3]}`
+      : '',
+    commit: /^[0-9a-f]{7}$/.test(expo.commit) ? expo.commit : '',
+    behind: expo.behind === true,
+    needsPreview: expo.needsPreview === true,
+    since: expo.since,
+    asked: expo.asked,
+  }
+}
+
 /** The link of « Corriger »: the pull request's Claude thread, or the pull request. */
 export function fixLink(preview) {
   return typeof preview.threadUrl === 'string' &&
@@ -237,6 +268,10 @@ export function nextRequest(
   if (validAsk(current.preview)) {
     next.preview = { want: current.preview.want, at: current.preview.at }
   }
+  const { expo } = current
+  if (expo && validId(expo.id) && EXPO_ASKS.includes(expo.do)) {
+    next.expo = { id: expo.id, do: expo.do }
+  }
   const look = form.get('look')
   const auto = form.get('autoSignIn')
   let changed = false
@@ -244,6 +279,11 @@ export function nextRequest(
   const want = form.get('preview')
   if (want === 'on' || want === 'off') {
     next.preview = { want, at: Math.floor(now / 1000) }
+    changed = true
+  }
+  // Publish or remove its phone app, once per id.
+  if (EXPO_ASKS.includes(form.get('expo')) && expoApp(preview ?? {})) {
+    next.expo = { id: randomBytes(6).toString('hex'), do: form.get('expo') }
     changed = true
   }
   if (looks.includes(look)) {
@@ -271,6 +311,8 @@ export function nextRequest(
   }
   return changed ? next : null
 }
+
+const EXPO_ASKS = ['publish', 'cut']
 
 /** What the owner asked of a preview: `on` or `off`, and when (seconds). */
 const validAsk = (ask) =>
@@ -336,6 +378,7 @@ const ICONS = {
   cross: '<path d="M6 6l12 12M18 6L6 18"/>',
   you: '<path d="M5 12h13M13 6l6 6-6 6"/>',
   stop: '<path d="M7 7h10v10H7z"/>',
+  phone: '<path d="M7 3h10v18H7zM11 17.5h2"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M15 8l3 3"/>',
 }
 const ico = (name) =>
@@ -678,8 +721,72 @@ function waitingCard(preview, project, request, { confirmStart, last }) {
     ${preview.state === 'building' ? meter(preview) : ''}
     ${waits ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${waits}</p>` : ''}
     </div>
+    ${expoLine(preview, request)}
     ${bar}
   </article>`
+}
+
+// Publishing the phone app takes about 3 minutes on GitHub.
+const EXPO_MINUTES = 3
+/** Where the phone app is, with what was just asked and not sent yet. */
+function expoState(preview, request) {
+  const app = expoApp(preview)
+  if (!app) return null
+  const { expo } = request
+  if (expo && validId(expo.id) && expo.id !== app.asked)
+    return {
+      ...app,
+      state: expo.do === 'cut' ? 'cutting' : 'building',
+      since: '',
+    }
+  return app
+}
+const expoBusy = (app) => app?.state === 'building' || app?.state === 'cutting'
+
+/**
+ * The phone app's line, between what the card says and its bar: where it is,
+ * « Ouvrir » as soon as a version exists (it stays open while the next one is
+ * made), then « Générer » or « Régénérer » and « Couper ». The code to scan
+ * is for a computer, whose browser cannot open Expo Go.
+ */
+function expoLine(preview, request) {
+  const app = expoState(preview, request)
+  if (!app) return ''
+  const left = () => {
+    const since = Date.parse(app.since ?? '')
+    return Number.isNaN(since)
+      ? EXPO_MINUTES
+      : Math.max(1, EXPO_MINUTES - Math.floor((Date.now() - since) / 60000))
+  }
+  const [tone, icon, word] = {
+    none: ['off', 'phone', 'Expo Go · pas de version'],
+    building: ['wait', 'hourglass', `Expo Go · ~${left()} min`],
+    ready: app.behind
+      ? ['wait', 'refresh', 'Expo Go · version précédente']
+      : ['ready', 'phone', 'Expo Go · prête'],
+    cutting: ['gone', 'trash', 'Expo Go · coupure'],
+    cut: ['off', 'phone', 'Expo Go · coupée'],
+    failed: ['bad', 'cross', 'Expo Go · échec'],
+  }[app.state]
+  const url = app.state === 'cutting' ? '' : app.url
+  const ask = (what, name, text) =>
+    `<button name="expo" value="${what}" class="tool">${ico(name)}${text}</button>`
+  const tools = expoBusy(app)
+    ? ''
+    : url
+      ? ask(
+          'publish',
+          'refresh',
+          app.state === 'failed' ? 'Réessayer' : 'Régénérer',
+        ) + ask('cut', 'cross', 'Couper')
+      : ask('publish', 'play', app.state === 'failed' ? 'Réessayer' : 'Générer')
+  const alone = url && app.needsPreview && preview.state !== 'up'
+  return `<section class="expo" aria-label="App dans Expo Go">
+      <p class="expo-state">${chip(tone, icon, word)}${url && app.commit ? `<span class="meta">${app.commit}</span>` : ''}</p>
+      ${url ? `<a class="btn small" href="${escape(url)}">${ico('phone')}Ouvrir dans Expo</a>` : ''}
+      ${url || tools ? `<form method="post" action="/pr/${pathOf(preview)}" class="expo-tools">${url ? `<a class="tool expo-qr" href="${escape(app.qr)}" target="_blank" rel="noreferrer">Code QR ${ico('open')}</a>` : ''}${tools}</form>` : ''}
+      ${alone ? '<p class="expo-note">L\'app se connecte à cet aperçu : il doit être en marche pour qu\'elle réponde.</p>' : ''}
+    </section>`
 }
 
 /** « Arrêter »: a quiet button of the bar, which frees the preview's place. */
@@ -757,6 +864,7 @@ function card(
     ${decision.outcome ?? ''}
     ${busy || stopping ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${stopping ? 'Arrêt demandé…' : 'Application en cours…'}</p>` : ''}
     </div>
+    ${expoLine(preview, request)}
     ${
       decision.confirm ??
       `<div class="card-bar">
@@ -808,6 +916,7 @@ export async function renderTestPage(project, n, userAgent = '') {
     preview.sha &&
     index.mergeToken?.enabled === true
   const owner = projectsOf(index).find((p) => p.name === preview.project)
+  const app = expoApp(preview)
   return `<!doctype html>
 <html lang="fr">
 <head>
@@ -838,7 +947,7 @@ ${HEAD_ICONS}
     <div class="dock"><div class="row ${canMerge ? 'lead' : 'one'}">
       <a class="btn primary" href="${escape(outLink(preview.url, userAgent))}">Ouvrir l'aperçu ${ico('open')}</a>
       ${canMerge ? `<a class="btn merge" href="${cardLink(preview, 'merge')}">${ico('merge')}Fusionner</a>` : ''}
-    </div></div>
+    </div>${app?.url && !['cutting', 'cut'].includes(app.state) ? `<a class="btn dock-expo" href="${escape(app.url)}">${ico('phone')}Ouvrir dans Expo</a>` : ''}</div>
   </main>
 </div>
 </body>
@@ -1010,7 +1119,8 @@ export async function renderList(name, url, userAgent = '') {
   const busy = rows.some(
     (r) =>
       pending(r.preview, r.request, r.owner.looks) ||
-      askPending(r.preview, r.request),
+      askPending(r.preview, r.request) ||
+      expoBusy(expoState(r.preview, r.request)),
   )
   // Every place taken: the preview the next start puts back in the queue.
   const last =
