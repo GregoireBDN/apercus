@@ -94,7 +94,7 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
    - **l'app Expo**, pour un projet qui en a une : « Créer l'app Expo » ; une fois créée, « Ouvrir l'app » sur un téléphone ou « Code QR » sur un ordinateur, et, au bout, la corbeille qui la supprime ; en route, « Création · ~3 min » ;
    - « Fusionner » quand c'est à valider (ou son état, grisé).
 
-   Les deux ne dépendent pas l'un de l'autre : l'app se crée et s'ouvre serveur éteint, sauf quand elle parle à ce serveur, ce que la carte dit alors. Sur un écran large, tout tient sur une ligne, « Fusionner » au bout.
+   Les deux ne dépendent pas l'un de l'autre : l'app se crée et s'ouvre serveur éteint, sauf quand elle parle à ce serveur, ce que la carte dit alors. Sur un écran large, le bandeau passe à droite de la carte, en colonne de 340 px : le même dessin que sur un téléphone, à côté du texte. Les trois points sont alors au bout de la première ligne du texte, et les cases s'ouvrent dessous sur toute la largeur.
 
 4. Derrière les trois points, tout le reste, sous le bandeau : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », « Corriger »), puis les réglages (connexion et données démo, « Régénérer Expo »).
 

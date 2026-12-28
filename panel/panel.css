@@ -478,23 +478,28 @@ ul {
     display: none;
   }
 }
-/* Sur un écran large, tout tient sur une ligne, « Fusionner » au bout. */
-@container (min-width: 720px) {
+/* Sur un écran large, le bandeau passe à droite de la carte, en colonne : le
+   même dessin que sur un téléphone, à côté du texte. Les cases s'ouvrent
+   dessous, sur toute la largeur. */
+@container (min-width: 620px) {
+  .card {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+  .card.gone,
+  .card.skel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card-main {
+    align-content: start;
+  }
   .card-bar {
-    flex-direction: row;
-    flex-wrap: wrap;
+    justify-content: center;
   }
-  .card-bar .btn:not(.second) {
-    flex: 0 1 220px;
+  .card.without .card-bar {
+    padding-top: var(--space-3);
   }
-  .bar-row .btn:not(.second) {
-    flex: 0 0 220px;
-  }
-  .bar-row.end {
-    margin-left: auto;
-  }
-  .card-bar.asking p {
-    flex: 1 1 0;
+  .settings {
+    grid-column: 1 / -1;
   }
   .summary {
     max-width: 68ch;
