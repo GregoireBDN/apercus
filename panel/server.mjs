@@ -656,12 +656,14 @@ export function outLink(href, userAgent = '') {
 
 /** A card's top line: its state on the left, its mark on the right (the pull
  * request's number and the commit it runs, a link to the pull request; on
- * « Tout », its app's logo first). */
-function cardTop(preview, project) {
-  const sha = validSha(preview.sha) ? ` · ${preview.sha.slice(0, 7)}` : ''
+ * « Tout », its app's logo first), and what stops it while it runs. */
+function cardTop(preview, project, stop = '') {
+  const sha = validSha(preview.sha)
+    ? `<span class="sha"> · ${preview.sha.slice(0, 7)}</span>`
+    : ''
   return `<header class="card-top">
       ${stateTag(preview)}
-      <a class="meta" href="${escape(preview.pullUrl)}">${project ? logo(project) : ''}#${preview.number}${sha}</a>
+      <a class="meta" href="${escape(preview.pullUrl)}">${project ? logo(project) : ''}#${preview.number}${sha}</a>${stop}
     </header>`
 }
 
@@ -816,6 +818,10 @@ const askTile = (preview, field, value, name, icon, more) =>
 const stopTile = (preview) =>
   askTile(preview, 'preview', 'off', "Arrêter l'aperçu", 'stop')
 
+/** The same, in a running card's top line, beside its state. */
+const stopButton = (preview) =>
+  `<form method="post" action="/pr/${pathOf(preview)}" class="bar-form"><button name="preview" value="off" class="btn stop">${ico('stop')}Arrêter</button></form>`
+
 /** The phone app: it opens Expo Go on a phone, and the code to scan on a
  * computer, whose browser cannot (panel.css shows one of the two). */
 function expoOpenTile(preview, request) {
@@ -903,8 +909,9 @@ function settings(
 // A card that can be opened: what it is on top (.card-main), then its bar
 // (.card-bar): « Ouvrir », « Fusionner » when it is to validate, and three
 // dots. Behind them, under the bar, one tile each: how to test, the phone app,
-// fix, stop, then the settings. They open through the address (?reglages=),
-// like a confirmation, so they also work without the script.
+// fix, then the settings. « Arrêter » is in the top line, beside the state it
+// changes. The tiles open through the address (?reglages=), like a
+// confirmation, so they also work without the script.
 function card(
   preview,
   request,
@@ -940,7 +947,7 @@ function card(
   return `
   <article class="card${open ? ' open' : ''}" id="${keyOf(preview)}">
     <div class="card-main">
-    ${cardTop(preview, project)}
+    ${cardTop(preview, project, stopping ? '' : stopButton(preview))}
     ${cardText(preview)}
     ${decision.outcome ?? ''}
     ${expoNote(preview, request)}
@@ -966,7 +973,6 @@ function card(
               testTile(preview),
               expoOpenTile(preview, request),
               linkTile('Corriger', 'fix', escape(fixLink(preview))),
-              stopping ? '' : stopTile(preview),
             ].join(''),
             expo: expoTiles(preview, request, mergeEnabled),
           })

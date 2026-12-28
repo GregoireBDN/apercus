@@ -84,10 +84,10 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 
 ## Une carte, de haut en bas
 
-1. Où ça en est : l'état à gauche, le repère (`#1388 · a1b2c3d`) à droite.
+1. Où ça en est : l'état à gauche, le repère (`#1388 · a1b2c3d`) à droite, puis « Arrêter » quand il tourne : ce bouton change l'état, il est à côté de lui. Sur un téléphone, le commit s'efface.
 2. Ce que c'est : le titre, sa phrase.
 3. Son bandeau, sur fond `fill` : « Ouvrir », « Fusionner » quand c'est à valider (ou son état, grisé), et trois points. Jamais plus de deux boutons avant les trois points.
-4. Derrière les trois points, tout le reste, sous le bandeau : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », l'app dans Expo Go ou son code QR sur un ordinateur, « Corriger », « Arrêter l'aperçu »), puis les réglages (connexion et données démo, app Expo).
+4. Derrière les trois points, tout le reste, sous le bandeau : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », l'app dans Expo Go ou son code QR sur un ordinateur, « Corriger »), puis les réglages (connexion et données démo, app Expo).
 
 Les cases ont toutes la même taille : quatre par ligne sur un ordinateur, deux sur une tablette, empilées sur un téléphone. Une question ou une raison prend deux places. Ce qui n'a qu'un choix possible n'est pas un réglage : il n'est pas montré.
 
@@ -97,7 +97,7 @@ Demander de fusionner remplace le bandeau par la question. Une carte qu'on ne pe
 
 - En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase.
 - Une pull request **sans aperçu** a une carte en creux (un filet, pas de fond), comme une place libre : son état gris, son titre, « Lancer l'aperçu » en bouton discret. Le noir reste à « Ouvrir ».
-- « Arrêter l'aperçu » est derrière les trois points d'une carte prête ; en route, c'est son bouton, et « Retirer » sur une carte qui attend une place.
+- « Arrêter » est en haut d'une carte prête, à côté de son état ; en route, c'est son bouton, et « Retirer » sur une carte qui attend une place.
 - Quand toutes les places sont prises, « Lancer » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
 - Les groupes, dans l'ordre : À valider, En préparation, Prêtes, En échec, En cours de suppression, En attente, Sans aperçu.
 

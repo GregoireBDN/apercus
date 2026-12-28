@@ -488,6 +488,30 @@ ul {
 .card-top .state {
   margin-right: auto;
 }
+/* « Arrêter » à côté de l'état : bas de forme, 44 px à toucher. */
+.btn.stop {
+  position: relative;
+  flex: none;
+  min-height: 32px;
+  margin: -5px 0;
+  padding: 0 10px;
+  gap: 6px;
+  font-size: 14px;
+}
+.btn.stop::before {
+  content: '';
+  position: absolute;
+  inset: -6px 0;
+}
+.btn.stop .ico {
+  width: 16px;
+  height: 16px;
+}
+@container (max-width: 480px) {
+  .card-top:has(.stop) .sha {
+    display: none;
+  }
+}
 .meta {
   display: inline-flex;
   align-items: center;
