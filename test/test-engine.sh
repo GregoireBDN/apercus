@@ -823,5 +823,8 @@ echo "all checks passed"
 # The phone apps opened in Expo Go.
 bash "$here/test-expo.sh"
 
+# How GitHub's lists are read, with and without a token.
+bash "$here/test-github.sh"
+
 # The server's install script: here, so that CI runs it with the engine.
 bash "$here/test-install.sh"
