@@ -474,6 +474,31 @@ function tokenNotice(token) {
     : ''
 }
 
+/** What GitHub's list of pull requests suffers from, from the index: not
+ * read at all for some projects (the engine then changes nothing of theirs),
+ * or read without a token, at a slow pace. */
+function githubNotice(github) {
+  const unread = Array.isArray(github?.unread)
+    ? github.unread.filter((label) => typeof label === 'string' && label)
+    : []
+  if (unread.length)
+    return note(
+      'notice',
+      'bad',
+      'hourglass',
+      `GitHub ne répond pas pour ${unread.join(' et ')} : rien ne démarre pour l'instant.`,
+    )
+  const every = github?.every
+  if (!Number.isInteger(every) || every <= 0) return ''
+  const minutes = Math.max(1, Math.round(every / 60))
+  return note(
+    'notice',
+    'review',
+    'hourglass',
+    `Sans jeton GitHub, la liste se met à jour toutes les ${minutes} min.`,
+  )
+}
+
 /** The tile to the card's test page, when its pull request says how to test. */
 function testTile(preview) {
   const count = testSteps(preview).length
@@ -1276,6 +1301,7 @@ ${HEAD_ICONS}
   <main class="list">
     ${lateNotice(next)}
     ${tokenNotice(index.mergeToken)}
+    ${githubNotice(index.github)}
     ${body}
   </main>
 </div>

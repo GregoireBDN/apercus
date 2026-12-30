@@ -204,8 +204,9 @@ load_project() {
 # github_get NAME PATH [token] — a GET on GitHub's public API, without a token
 # unless asked (then through curl's standard input, like `graphql`). The
 # answer and its ETag are kept in $CACHE_DIR/NAME.*: an unchanged answer
-# (304) is read from there and does not count against the hourly limit, so
-# `sync` can run every 30 seconds.
+# (304) is read from there. GitHub counts it against the hourly limit all the
+# same when no token came with it: only `github_read` may ask every 30
+# seconds. GITHUB_STATUS is the answer's HTTP status.
 github_get() {
   local name=$1 path=$2 auth=${3:-} body=$CACHE_DIR/$1.json etag=$CACHE_DIR/$1.etag tmp headers status
   local args=(-sS --max-time 30 -H 'Accept: application/vnd.github+json')
@@ -221,6 +222,7 @@ github_get() {
   else
     status=$(curl "${args[@]}" -o "$tmp" -D "$headers" -w '%{http_code}' "$GITHUB_API$path") || status=000
   fi
+  GITHUB_STATUS=$status
   case $status in
     200)
       tr -d '\r' <"$headers" | sed -n 's/^[Ee][Tt][Aa][Gg]: *//p' | tail -n 1 >"$etag"
@@ -236,6 +238,50 @@ github_get() {
   cat "$body"
 }
 
+# Seconds between two readings of one list without a token. GitHub then gives
+# the whole server 60 answers an hour, an unchanged one included: 50 of them
+# are shared between every project's three lists (pull requests, image builds,
+# comments).
+anonymous_every() {
+  echo "${PREVIEW_ANONYMOUS_EVERY:-$(($(projects | wc -l) * 3 * 72))}"
+}
+
+# github_read NAME PATH [token-only] — one of GitHub's lists, with the owner's
+# token when GitHub takes it: 5000 answers an hour, and an unchanged one is
+# free. Without a token, or for five minutes after GitHub refused it for this
+# list (expired, or not covering it), the list is asked without one every
+# `anonymous_every` seconds at most, and read from its last answer in
+# between; never when `token-only` is given. $CACHE_DIR/.slow then holds that
+# pace for the panel, while the pull request list is read that way.
+github_read() {
+  local name=$1 path=$2 token every
+  local refused=$CACHE_DIR/.$1.refused asked=$CACHE_DIR/.$1.asked slow=$CACHE_DIR/.slow
+  mkdir -p "$CACHE_DIR"
+  token=$(github_env GITHUB_TOKEN)
+  if [[ -n $token && -z $(find "$refused" -mmin -5 2>/dev/null) ]]; then
+    if github_get "$name" "$path" "$token"; then
+      [[ $name != pulls ]] || rm -f "$slow"
+      return 0
+    fi
+    case $GITHUB_STATUS in
+      401 | 403 | 404)
+        touch "$refused"
+        log "$PROJECT: GitHub refused the token for $name ($GITHUB_STATUS)" >&2
+        ;;
+      *) return 1 ;;
+    esac
+  fi
+  [[ ${3:-} != token-only ]] || return 1
+  every=$(anonymous_every)
+  [[ $name != pulls ]] || echo "$every" >"$slow"
+  if [[ -n $(find "$asked" -newermt "$every seconds ago" 2>/dev/null) ]]; then
+    cat "$CACHE_DIR/$name.json" 2>/dev/null
+    return
+  fi
+  touch "$asked"
+  github_get "$name" "$path"
+}
+
 # Open pull requests worth a preview, one line each, those labelled `visuel`
 # first, then the most recently updated: `<number> <head commit>`. Their
 # titles and labels go to $PULLS_META. PREVIEW_PULLS_DIR replaces the API
@@ -247,7 +293,7 @@ open_pulls() {
   elif [[ -n ${PREVIEW_PULLS_DIR:-} ]]; then
     json=$(cat "$PREVIEW_PULLS_DIR/$PROJECT.json") || return 1
   else
-    json=$(github_get pulls "/repos/$REPO/pulls?state=open&per_page=100") || return 1
+    json=$(github_read pulls "/repos/$REPO/pulls?state=open&per_page=100") || return 1
   fi
   REPO=$REPO PROJECT=$PROJECT REQUESTS_DIR=$REQUESTS_DIR REVIEW_LABELS=$REVIEW_LABELS AUTO_START=$AUTO_START \
     MAX_AGE_DAYS=$MAX_AGE_DAYS META=$PULLS_META OPEN=$OPEN SLEEP_AFTER=$SLEEP_AFTER THREAD_LINK_PATTERN=$THREAD_LINK_PATTERN \
@@ -673,27 +719,22 @@ expo_lib() {
 }
 
 # read_expo — what the project's phone app workflow published and is doing.
-# Without a token that works, only the comments, every five minutes at most:
-# GitHub gives 60 answers an hour then, which the pull request list needs. The
-# links stay; what is on its way is not told, and nothing can be asked. An
-# unreadable answer keeps the previous one. PREVIEW_RUNS_DIR replaces the API
+# Without a token that works, only the comments, at `github_read`'s slow
+# pace. The links stay; what is on its way is not told, and nothing can be
+# asked. An unreadable answer keeps the previous one. PREVIEW_RUNS_DIR replaces the API
 # (tests).
 read_expo() {
-  local token comments="/repos/$REPO/issues/comments?sort=updated&direction=desc&per_page=100"
+  local comments="/repos/$REPO/issues/comments?sort=updated&direction=desc&per_page=100"
   [[ -n $MOBILE_WORKFLOW ]] || return 0
-  token=$(github_env GITHUB_TOKEN)
   if [[ -n ${PREVIEW_RUNS_DIR:-} ]]; then
     mkdir -p "$CACHE_DIR"
     cp "$PREVIEW_RUNS_DIR/$PROJECT-comments.json" "$CACHE_DIR/comments.json" 2>/dev/null || true
     cp "$PREVIEW_RUNS_DIR/$PROJECT-mobile-runs.json" "$CACHE_DIR/mobile-runs.json" 2>/dev/null || true
-  elif [[ -n $token ]] &&
-    github_get comments "$comments" "$token" >/dev/null; then
-    github_get mobile-runs "/repos/$REPO/actions/workflows/$MOBILE_WORKFLOW/runs?per_page=30" "$token" >/dev/null ||
+  else
+    github_read comments "$comments" >/dev/null || log "$PROJECT: could not read the comments"
+    [[ -z $(github_env GITHUB_TOKEN) ]] ||
+      github_read mobile-runs "/repos/$REPO/actions/workflows/$MOBILE_WORKFLOW/runs?per_page=30" token-only >/dev/null ||
       log "$PROJECT: could not read the phone app's runs"
-  elif [[ -z $(find "$CACHE_DIR/.comments-read" -mmin -5 2>/dev/null) ]]; then
-    mkdir -p "$CACHE_DIR"
-    touch "$CACHE_DIR/.comments-read"
-    github_get comments "$comments" >/dev/null || log "$PROJECT: could not read the comments"
   fi
   expo_lib read
 }
@@ -927,7 +968,7 @@ builds() {
   if [[ -n ${PREVIEW_RUNS_DIR:-} ]]; then
     json=$(cat "$PREVIEW_RUNS_DIR/$PROJECT.json")
   else
-    json=$(github_get runs "/repos/$REPO/actions/workflows/$PREVIEW_WORKFLOW/runs?event=pull_request&per_page=50") ||
+    json=$(github_read runs "/repos/$REPO/actions/workflows/$PREVIEW_WORKFLOW/runs?event=pull_request&per_page=50") ||
       { log "could not read the image builds"; return 0; }
   fi
   WAITING="$*" OUT=$BUILDS python3 -I "$LIB/builds.py" <<<"$json"
@@ -944,12 +985,15 @@ plan() {
   : >"$PLAN"
   if ! pulls=$(open_pulls); then
     log "$PROJECT: could not read the open pull requests; nothing changed"
+    # For the panel: since when GitHub's list could not be read.
+    [[ -e $PREVIEWS_DIR/.unread ]] || : >"$PREVIEWS_DIR/.unread"
     for dir in "$PREVIEWS_DIR"/pr-*; do
       [[ ! -d $dir ]] || asleep "${dir##*/pr-}" || held=$((held + 1))
     done
     echo "hold $held" >"$PLAN"
     return 1
   fi
+  rm -f "$PREVIEWS_DIR/.unread"
   while read -r n sha visual updated asked; do
     [[ -n ${n:-} ]] || continue
     ((found < MAX_RUNNING)) || break

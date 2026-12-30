@@ -75,6 +75,7 @@ const PROJECTS = [
 const writeIndex = (
   list = previews,
   mergeToken = { enabled: true, expires: '2027-11-29', expiresSoon: false },
+  github = undefined,
 ) =>
   writeFile(
     join(process.env.PANEL_PUBLIC_DIR, 'index.json'),
@@ -83,6 +84,7 @@ const writeIndex = (
       previews: list,
       visual: list.filter((p) => p.visual),
       mergeToken,
+      github,
     }),
   )
 await writeIndex()
@@ -1201,6 +1203,31 @@ test("the stream says when the index or a request changed; the script is the pan
     assert.doesNotMatch(told, /capi|autoSignIn/)
   } finally {
     stop.abort()
+    await writeIndex()
+  }
+})
+
+test('the page says when GitHub is not read, or read slowly', async () => {
+  const token = { enabled: true, expires: '2027-11-29', expiresSoon: false }
+  try {
+    assert.doesNotMatch(await page('/'), /GitHub ne répond pas|Sans jeton/)
+    await writeIndex(previews, token, { unread: [], every: 0 })
+    assert.doesNotMatch(await page('/'), /GitHub ne répond pas|Sans jeton/)
+    await writeIndex(previews, token, { unread: ['Capi', '<b>'], every: 432 })
+    assert.match(
+      await page('/'),
+      /class="notice".*GitHub ne répond pas pour Capi et &lt;b&gt; : rien ne démarre pour l&#39;instant\./,
+    )
+    await writeIndex(previews, token, { unread: [], every: 432 })
+    const slow = await page('/app/capi')
+    assert.match(
+      slow,
+      /class="notice".*Sans jeton GitHub, la liste se met à jour toutes les 7 min\./,
+    )
+    assert.doesNotMatch(slow, /GitHub ne répond pas/)
+    await writeIndex(previews, token, { unread: 'Capi', every: '432' })
+    assert.doesNotMatch(await page('/'), /GitHub ne répond pas|Sans jeton/)
+  } finally {
     await writeIndex()
   }
 })

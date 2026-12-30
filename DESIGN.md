@@ -18,7 +18,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 - Français, tutoiement, mots de tous les jours. Une carte porte le titre et la phrase que la pull request donne dans sa section « Aperçu ».
 - Un bouton est un verbe : « Tester », « Fusionner », « Corriger », « Annuler », « Effacer ». Sur une carte, il dit aussi sur quoi il agit, parce qu'elle a deux choses : « Démarrer le serveur », « Ouvrir le site », « Créer l'app Expo », « Ouvrir l'app ».
 - Un état est un mot, avec sa durée quand on la connaît : « À valider », « Prête », « Construction · ~4 min », « Démarrage · ~1 min », « Échec des images », « Suppression ».
-- Un avis est une phrase entière qui dit la conséquence : « Jeton GitHub expiré : la fusion est coupée. »
+- Un avis est une phrase entière qui dit la conséquence : « Jeton GitHub expiré : la fusion est coupée. », « GitHub ne répond pas pour Capi : rien ne démarre pour l'instant. », « Sans jeton GitHub, la liste se met à jour toutes les 7 min. »
 - Quand une action manque, dire pourquoi à sa place : « Pas encore à valider : la fusion viendra quand la pull request sera prête. »
 - Aucun emoji, nulle part. Pas de point d'exclamation. Guillemets français avec espaces insécables.
 

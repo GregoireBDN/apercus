@@ -22,6 +22,7 @@ sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
 - **Tout de suite** : une demande du panneau lance `bin/apercus apply` (`apercus-apply.path`), sans attendre les 30 s. Un arrêt n'attend même pas un déploiement en cours.
 - **Places** : 6 aperçus allumés au plus (`MAX_RUNNING`) ; au plafond, la demande la plus ancienne attend une place. `PREVIEW_AUTO_START=review` (les PR `visuel` ou `à-valider`) ou `all` en fait aussi démarrer seuls, 3 au plus (`MAX_PREVIEWS`) : un par projet d'abord, puis les PR `visuel`, puis les plus récentes.
 - **L'app dans Expo Go** : chaque carte d'un projet qui a une app mobile a sa propre ligne, à part de celle du serveur : « Créer l'app Expo », puis « Ouvrir l'app » (sur ordinateur, « Code QR ») et la corbeille qui la supprime ; « Régénérer Expo » est derrière les trois points. Le serveur n'a pas de jeton Expo : il lit l'adresse dans le commentaire du workflow du projet et lui demande de publier ou d'effacer, avec le jeton de fusion. Sans jeton valable, les liens restent mais rien ne se demande.
+- **GitHub** : les listes (PR ouvertes, images en construction, commentaires) se lisent avec le jeton de `github.env`, toutes les 30 s. Sans jeton, ou si GitHub le refuse (expiré, dépôt non couvert), GitHub ne donne que 60 réponses par heure à tout le serveur, même pour une liste inchangée : chaque liste n'est alors relue que toutes les 3 min 36 par projet (7 min pour deux), et le panneau le dit. Si la liste des PR ne se lit pas du tout, rien ne change pour ce projet et le panneau l'écrit : « GitHub ne répond pas ».
 - **Isolement** : réseau `previews`, jamais celui de la production, et `lib/check-compose-policy.sh` refuse toute configuration qui donnerait l'hôte à un conteneur.
 - **Mise à jour** : le serveur suit le `main` de ce dépôt (`bin/update`, toutes les 5 minutes au plus). **Fusionner ici, c'est déployer** : `main` doit être protégé. Seuls les fichiers de `systemd/` se copient à la main.
 
@@ -64,7 +65,7 @@ sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
          images: '[{"name":"capi-api","file":"apps/api/Dockerfile"},{"name":"capi-web","file":"apps/web/Dockerfile"}]'
    ```
 
-4. **Pour fusionner depuis le panneau**, le jeton GitHub de `/srv/apercus/github.env` doit couvrir le dépôt du projet.
+4. **Pour fusionner depuis le panneau et lire ses listes sans attendre**, le jeton GitHub de `/srv/apercus/github.env` doit couvrir le dépôt du projet : « Pull requests » et « Contents » en écriture, « Actions » en lecture.
 
 5. **Pour ouvrir son app mobile dans Expo Go**, `MOBILE_WORKFLOW=<fichier>` dans son `.conf`. Ce workflow, dans le projet (modèle : `mobile-preview.yml` de Temply) :
    - écrit, en tant que `github-actions[bot]`, un commentaire de PR qui commence par `<!-- mobile-preview -->` (ou `<!-- <projet>-mobile-preview -->`), avec l'adresse `exp://u.expo.dev/…&channel-name=pr-<n>` et une ligne « Commit `abc1234`, serveur https://… » ; après une coupure, `<!-- expo:cut -->` à la place ;
@@ -80,7 +81,7 @@ Dans une PR, « ## Aperçu » donne son nom à la carte, et « ## À tester » s
   capi/pr-12/   un aperçu
   public/       la liste lue par le panneau et le portail
   requests/     ce que le panneau demande
-  github.env    jeton de fusion et identité du propriétaire (mode 600)
+  github.env    jeton GitHub (lecture des listes, fusion, Expo) et identité du propriétaire (mode 600)
   panel.env     PANEL_UID et PANEL_GID
 ```
 
@@ -91,6 +92,7 @@ Dans une PR, « ## Aperçu » donne son nom à la carte, et « ## À tester » s
 | Retirer un aperçu  | `/srv/apercus/app/bin/apercus remove capi 12`                                                                          |
 | Réessayer un échec | sur le panneau, le carré rouge puis « Démarrer le serveur »                                                                 |
 | Expo Go en échec   | `journalctl -u apercus -u apercus-apply -n 50` (`ops`) : `403` veut dire que le jeton n'a pas « Contents » en écriture |
+| Rien ne démarre    | `journalctl -u apercus -n 50` (`ops`) : « could not read the open pull requests » veut dire que GitHub ne répond pas (souvent le jeton à renouveler, « GitHub refused the token ») |
 | Tout arrêter       | `sudo systemctl disable --now apercus.timer` (`ops`)                                                                   |
 
 ### Installer

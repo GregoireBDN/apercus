@@ -14,12 +14,23 @@ token = {
     "expiresSoon": days_left is not None and days_left <= int(os.environ["TOKEN_WARN_DAYS"]),
 }
 projects, previews = [], []
+# GitHub's pull request list: the projects it could not be read for (nothing
+# of theirs changes meanwhile), and the seconds between two readings while it
+# is read without a token (0 with one).
+unread, slow = [], 0
 for name in sys.argv[1:]:
     try:
         with open(os.path.join(os.environ["ROOT"], name, ".index.json")) as f:
             part = json.load(f)
         projects.append({"name": part["name"], "label": part["label"], "logo": part["logo"], "logoHash": part.get("logoHash", ""), "looks": part["looks"]})
         previews += part["previews"]
+        if os.path.exists(os.path.join(os.environ["ROOT"], name, ".unread")):
+            unread.append(part["label"])
+        try:
+            with open(os.path.join(os.environ["ROOT"], name, ".cache", ".slow")) as f:
+                slow = max(slow, int(f.read()))
+        except (OSError, ValueError):
+            pass
     except (OSError, ValueError, KeyError, TypeError):
         continue
 # The last sync: this one, or the one the previous index named.
@@ -55,6 +66,7 @@ index = {
     "previews": previews,
     "visual": [p for p in previews if p["visual"]],
     "mergeToken": token,
+    "github": {"unread": unread, "every": slow},
 }
 tmp = os.path.join(os.environ["PUBLIC_DIR"], ".index.json.%d.tmp" % os.getpid())
 with open(tmp, "w") as f:
