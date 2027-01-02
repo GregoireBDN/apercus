@@ -1044,6 +1044,41 @@ test('find one: search, pin, and the older ones folded', async () => {
   assert.equal(ago(200_000), 'il y a 2 j')
 })
 
+test('« Démarrer, puis ouvrir »: a tab that waits, then the site', async () => {
+  const write = (extra) =>
+    writeIndex([preview(12), preview(85, { takes: 40, ...extra })])
+  await write({ state: 'idle' })
+  const go = (path, headers) =>
+    fetch(base + path, { redirect: 'manual', headers })
+  const list = async (path = '/app/capi') => (await go(path)).text()
+  assert.match(
+    cardOf(await list(), 85),
+    /\/lancer\/capi\/85" target="_blank" rel="noopener" aria-label="Démarrer, puis ouvrir le site"/,
+  )
+  const evil = await go('/lancer/capi/85', { 'sec-fetch-site': 'cross-site' })
+  assert.equal(evil.status, 403)
+  const res = await go('/lancer/capi/85')
+  assert.equal(res.headers.get('location'), '/attendre/capi/85')
+  assert.equal((await request(85)).preview.want, 'on')
+  const waiting = await (await go('/attendre/capi/85')).text()
+  assert.match(waiting, /class="wait-left">~40 s/)
+  assert.doesNotMatch(waiting, /data-go/)
+  // On its way: at the bottom of every list, the other app's too.
+  assert.match(await list('/app/temply'), /class="soon wait"[^>]*capi-pr-85/)
+  const stop = await post('/pr/capi/85', 'preview=off', {
+    'X-Panel-Page': '/attendre/capi/85',
+  })
+  assert.equal(stop.headers.get('location'), '/attendre/capi/85')
+  await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-85.json'))
+  await write({ state: 'up' })
+  assert.match(
+    await (await go('/attendre/capi/85')).text(),
+    /data-go="\/ouvrir\/capi\/85"/,
+  )
+  assert.equal((await go('/attendre/capi/999')).status, 404)
+  await writeIndex()
+})
+
 test('a card with test steps links to its test page; one without does not', async () => {
   const opened = (n) => page(`/app/capi?reglages=capi-pr-${n}`)
   assert.match(
@@ -1069,7 +1104,11 @@ test('the test page: numbered steps, expected result apart, path on the preview,
   )
   assert.match(html, /Budget &lt;b&gt;gras&lt;\/b&gt;/)
   assert.doesNotMatch(html, /javascript:/)
-  assert.doesNotMatch(html, /<script/)
+  // The panel's own script only: it keeps the steps ticked.
+  assert.deepEqual(html.match(/<script[^>]*>/g), [
+    '<script src="/panel.js" defer>',
+  ])
+  assert.match(html, /data-step="1"/)
   assert.match(html, /href="\/app\/capi\?merge=capi-pr-14#capi-pr-14"/)
   assert.equal((html.match(/class="step"/g) ?? []).length, 2)
 })
@@ -1315,8 +1354,6 @@ test("the stream says when the index or a request changed; the script is the pan
     'text/javascript; charset=utf-8',
   )
   assert.match(await script.text(), /new EventSource\('\/events'\)/)
-  // The test page has nothing to follow: no script there.
-  assert.doesNotMatch(await page('/tester/capi/14'), /<script/)
 
   const stop = new AbortController()
   const res = await fetch(base + '/events', { signal: stop.signal })

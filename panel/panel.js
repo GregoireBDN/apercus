@@ -93,7 +93,87 @@ const about = (left) =>
     ? `~${Math.round(left / 60)} min`
     : `~${Math.max(5, Math.ceil(left / 5) * 5)} s`
 
+let title = document.title
+// A start that ended while the owner was on another tab.
+let ready = false
+
+/** The browser tab says the time left of the first to come, then « Prête ». */
+function tellTitle() {
+  const left = [...document.querySelectorAll('.soon, .waiting .wait')]
+    .filter((block) => block.dataset.since)
+    .map(
+      (block) =>
+        Number(block.dataset.takes) -
+        (Date.now() + skew - Number(block.dataset.since)) / 1000,
+    )
+  const first = Math.min(...left)
+  const word = ready
+    ? 'Prête · '
+    : left.length
+      ? `${first > 0 ? about(first) : 'bientôt'} · `
+      : ''
+  if (document.title !== word + title) document.title = word + title
+}
+
+/** A site that answers, its card out of sight: said at the bottom. */
+function tellReady(card) {
+  if (document.hidden) ready = true
+  const open = card.querySelector('.btn.open')
+  if (!open || inView(card.getBoundingClientRect())) return
+  const words = `Prête\u00a0: ${card.querySelector('.title').textContent}`
+  const link = open.cloneNode(true)
+  link.className = 'btn small'
+  const toast = say(words, link)
+  toast.classList.add('good')
+  link.addEventListener('click', () => toast.remove())
+  setTimeout(() => toast.remove(), 12_000)
+}
+
+/** A few words at the bottom of the screen, with one thing to do. */
+function say(words, action) {
+  const toast = document.createElement('div')
+  toast.className = 'toast'
+  toast.setAttribute('role', 'status')
+  const text = document.createElement('p')
+  text.textContent = words
+  toast.append(text, action)
+  document.querySelector('.floor').append(toast)
+  return toast
+}
+
+/** What is on its way shows at the bottom only while its card does not. */
+function hideSeen() {
+  for (const soon of document.querySelectorAll('.soon')) {
+    const card = document.getElementById(soon.dataset.card)
+    soon.hidden = Boolean(card) && inView(card.getBoundingClientRect())
+  }
+}
+addEventListener('scroll', hideSeen, { passive: true, capture: true })
+
+/** To a card: it comes to the middle of the screen and lights up. */
+function goTo(card) {
+  card.scrollIntoView({
+    block: 'center',
+    behavior: still.matches ? 'auto' : 'smooth',
+  })
+  light(card)
+}
+function light(card) {
+  card.classList.add('changed')
+  card.addEventListener('animationend', (event) => {
+    if (event.target === card) card.classList.remove('changed')
+  })
+}
+
+// The waiting page: the site answers, this tab becomes the site.
+function follow() {
+  const go = document.querySelector('[data-go]')
+  if (go) location.replace(go.dataset.go)
+}
+
 function tick() {
+  hideSeen()
+  tellTitle()
   for (const mark of document.querySelectorAll('[data-at]')) {
     const text = ago((Date.now() + skew) / 1000 - Number(mark.dataset.at))
     if (mark.textContent !== text) mark.textContent = text
@@ -118,11 +198,15 @@ function tick() {
 
 // ---- The list, sorted again without losing anyone ----
 
+const SWIPE = ['swiping', 'swipe-on', 'swipe-off', 'armed', 'back']
+
 /** A part of the list without what the script itself moves in it (the time
  * left, the outline of a change): two parts with the same source are the same. */
 function source(node) {
   const copy = node.cloneNode(true)
-  copy.classList.remove('changed', 'leaving')
+  copy.classList.remove('changed', 'leaving', ...SWIPE)
+  copy.removeAttribute('style')
+  for (const soon of copy.querySelectorAll('.soon')) soon.hidden = false
   for (const mark of copy.querySelectorAll('[data-until], [data-at]'))
     mark.textContent = ''
   for (const block of copy.querySelectorAll('.wait[data-since]')) {
@@ -153,6 +237,7 @@ function arrange(list, nodes) {
       ? list
       : document.scrollingElement
   const scrolled = scroller.scrollTop
+  const focused = document.activeElement?.closest?.('.card[id]')?.id
   for (const card of cardsOf(list))
     for (const move of card.getAnimations()) if (move.id) move.cancel()
   list.replaceChildren(...nodes)
@@ -161,6 +246,9 @@ function arrange(list, nodes) {
   const held =
     after.find((card) => card.id === touched && seen(card)) ??
     (scrolled > 0 ? after.find(seen) : undefined)
+  // The keyboard stays on its card, even drawn again.
+  if (focused && document.activeElement === document.body)
+    document.getElementById(focused)?.focus({ preventScroll: true })
   scroller.scrollTop = scrolled
   if (held) {
     const away =
@@ -170,13 +258,21 @@ function arrange(list, nodes) {
   for (const card of after) {
     const { box, state } = before.get(card.id)
     if (state !== stateOf(card)) {
-      card.classList.add('changed')
-      card.addEventListener('animationend', (event) => {
-        if (event.target === card) card.classList.remove('changed')
-      })
+      light(card)
     }
     const now = card.getBoundingClientRect()
     const from = box.top - now.top
+    // What the three dots open unfolds.
+    if (!still.matches && card.id === touched && now.height - box.height > 40)
+      card.animate(
+        [
+          {
+            clipPath: `inset(0 0 ${now.height - box.height}px 0 round 12px)`,
+          },
+          { clipPath: 'inset(0 0 0 0 round 12px)' },
+        ],
+        { id: 'unfold', duration: 280, easing: EASE },
+      )
     if (still.matches || Math.abs(from) < 1 || !(inView(box) || inView(now)))
       continue
     card.animate([{ translate: `0 ${from}px` }, { translate: '0 0' }], {
@@ -200,7 +296,11 @@ function show(next) {
   const fresh = next.querySelector('.list')
   // A page of another shape (an error, a new version): the plain way.
   if (!list || !fresh || !swap('.apps', next)) return false
-  document.title = next.title
+  title = next.title
+  const bar = document.querySelector('.soons')
+  const coming = next.querySelector('.soons')
+  if (bar && coming && source(bar) !== source(coming))
+    bar.replaceWith(document.adoptNode(coming))
   // Card by card: one that did not change is kept as it is.
   const old = [...list.children].map((node) => [source(node), node])
   const count = old.length
@@ -212,9 +312,20 @@ function show(next) {
   const unchanged =
     nodes.length === count &&
     nodes.every((node, i) => node === list.children[i])
+  const waited = new Set(
+    [...document.querySelectorAll('.card[id]:has(.card-bar .btn.wait)')]
+      .filter((card) => card.dataset.state !== 'up')
+      .map((card) => card.id),
+  )
   if (!unchanged) arrange(list, nodes)
+  for (const id of waited) {
+    const card = document.getElementById(id)
+    if (card?.dataset.state === 'up') tellReady(card)
+  }
   markLeaving()
   tick()
+  follow()
+  showTicks()
   return true
 }
 
@@ -282,6 +393,19 @@ document.addEventListener('click', async (event) => {
   )
     return
   event.preventDefault()
+  // What is on its way, at the bottom: to its card, on this page or on « Tout ».
+  if (link.matches('.soon')) {
+    touched = link.dataset.card
+    if (!document.getElementById(touched)) {
+      const shown = await load('/?tous=1')
+      if (!shown) return location.assign(link.href)
+      history.pushState(null, '', '/?tous=1')
+      if (field) field.value = ''
+    }
+    const card = document.getElementById(touched)
+    if (card) goTo(card)
+    return
+  }
   // A card's link names its app's page: from « Tout », it opens on « Tout ».
   const path =
     location.pathname === '/' && link.closest('.card') ? '/' : link.pathname
@@ -359,25 +483,21 @@ function markLeaving() {
 function stopLater(action, body, card) {
   // Another one was waiting: it goes now.
   sendStop()
-  const toast = document.createElement('div')
-  toast.className = 'toast'
-  toast.setAttribute('role', 'status')
-  const words = document.createElement('p')
-  const title = card?.querySelector('.title')?.textContent
-  words.textContent = title
-    ? `«\u00a0${title}\u00a0» s'arrête`
-    : "Tous les aperçus s'arrêtent"
+  const name = card?.querySelector('.title')?.textContent
   const undo = document.createElement('button')
   undo.className = 'btn small'
   undo.textContent = 'Annuler'
+  const toast = say(
+    name ? `«\u00a0${name}\u00a0» s'arrête` : "Tous les aperçus s'arrêtent",
+    undo,
+  )
+  toast.classList.add('undo')
   undo.addEventListener('click', () => {
     clearTimeout(leaving?.timer)
     leaving = null
     toast.remove()
     markLeaving()
   })
-  toast.append(words, undo)
-  document.querySelector('.floor').append(toast)
   leaving = { action, body, card: card?.id, toast }
   leaving.timer = setTimeout(sendStop, UNDO)
   markLeaving()
@@ -434,7 +554,195 @@ addEventListener('popstate', () => {
   if (field) field.value = new URLSearchParams(location.search).get('q') ?? ''
   refresh()
 })
+// ---- The steps already tested, kept on this device until a new version ----
+
+const ticks = document.querySelector('[data-ticks]')
+const ticksKey = ticks && `teste:${ticks.dataset.ticks}`
+function readTicks() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(ticksKey) ?? '[]')
+    return Array.isArray(kept) ? kept : []
+  } catch {
+    return []
+  }
+}
+function showTicks() {
+  if (!ticks) return
+  const kept = readTicks()
+  const boxes = [...document.querySelectorAll('[data-step]')]
+  for (const box of boxes) box.checked = kept.includes(box.dataset.step)
+  const done = boxes.filter((box) => box.checked).length
+  ticks.hidden = !done
+  ticks.textContent =
+    done === boxes.length ? 'Tout est testé' : `${done} sur ${boxes.length}`
+}
+document.addEventListener('change', (event) => {
+  if (!ticks || !event.target.matches('[data-step]')) return
+  const done = [...document.querySelectorAll('[data-step]:checked')]
+  try {
+    // The older versions of the same preview are forgotten.
+    const mine = ticksKey.slice(0, ticksKey.lastIndexOf(':') + 1)
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith(mine)) localStorage.removeItem(key)
+    localStorage.setItem(
+      ticksKey,
+      JSON.stringify(done.map((box) => box.dataset.step)),
+    )
+  } catch {
+    // Private browsing: the ticks last as long as the page.
+    return
+  }
+  showTicks()
+})
+
+// ---- A card pushed aside with the finger: right starts, left stops ----
+
+const ARMED = 96
+let swipe = null
+const startOf = (card) =>
+  card.querySelector(
+    '.btn.start[name="preview"], a.btn.start[href*="lancer="]',
+  )
+const stopOf = (card) =>
+  card.querySelector('.btn[name="preview"][value="off"]')
+
+document.addEventListener('pointerdown', (event) => {
+  const card = event.target.closest?.('.card[id]')
+  // The very edges belong to the phone (back, next).
+  if (
+    event.pointerType !== 'touch' ||
+    !event.isPrimary ||
+    !card ||
+    document.querySelector('.waiting') ||
+    event.clientX < 24 ||
+    event.clientX > innerWidth - 24
+  )
+    return
+  swipe = { card, x: event.clientX, y: event.clientY, id: event.pointerId }
+})
+document.addEventListener('pointermove', (event) => {
+  if (!swipe || event.pointerId !== swipe.id) return
+  const dx = event.clientX - swipe.x
+  const dy = event.clientY - swipe.y
+  const { card } = swipe
+  if (!swipe.on) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) swipe = null
+    if (!swipe || Math.abs(dx) < 12) return
+    swipe.on = true
+    card.setPointerCapture(event.pointerId)
+    card.classList.add('swiping')
+  }
+  const button = dx > 0 ? startOf(card) : stopOf(card)
+  swipe.button = Math.abs(dx) >= ARMED ? button : null
+  card.classList.toggle('swipe-on', dx > 0 && Boolean(button))
+  card.classList.toggle('swipe-off', dx < 0 && Boolean(button))
+  card.classList.toggle('armed', Boolean(swipe.button))
+  // Nothing to do that way: it resists.
+  card.style.setProperty('--dx', `${button ? dx : dx / 6}px`)
+})
+function letGo(event) {
+  if (!swipe || event.pointerId !== swipe.id) return
+  const { card, on, button } = swipe
+  swipe = null
+  if (!on) return
+  // The finger that let go is not a tap on what was under it.
+  const mute = (click) => {
+    if (!click.isTrusted) return
+    click.preventDefault()
+    click.stopImmediatePropagation()
+  }
+  addEventListener('click', mute, { capture: true, once: true })
+  setTimeout(() => removeEventListener('click', mute, true), 60)
+  card.classList.add('back')
+  card.style.setProperty('--dx', '0px')
+  setTimeout(() => {
+    card.classList.remove(...SWIPE)
+    card.removeAttribute('style')
+  }, 220)
+  if (event.type === 'pointerup') button?.click()
+}
+document.addEventListener('pointerup', letGo)
+document.addEventListener('pointercancel', letGo)
+
+// ---- The keyboard ----
+
+const KEYS = [
+  ['/', 'Chercher'],
+  ['J', 'Carte suivante'],
+  ['K', 'Carte précédente'],
+  ['D', 'Démarrer le serveur'],
+  ['O', 'Ouvrir le site'],
+  ['A', 'Arrêter le serveur'],
+  ['?', 'Cette liste'],
+]
+const help = document.querySelector('.keys-help')
+function showKeys() {
+  let box = document.querySelector('dialog.keys')
+  if (!box) {
+    box = document.createElement('dialog')
+    box.className = 'keys'
+    const name = document.createElement('h2')
+    name.className = 'title'
+    name.textContent = 'Raccourcis clavier'
+    const list = document.createElement('ul')
+    for (const [key, what] of KEYS) {
+      const line = document.createElement('li')
+      const cap = document.createElement('kbd')
+      cap.textContent = key
+      line.append(cap, what)
+      list.append(line)
+    }
+    const close = document.createElement('button')
+    close.className = 'btn'
+    close.textContent = 'Fermer'
+    close.addEventListener('click', () => box.close())
+    box.append(name, list, close)
+    box.addEventListener('click', (event) => {
+      if (event.target === box) box.close()
+    })
+    document.body.append(box)
+  }
+  box.showModal()
+}
+if (help) {
+  help.hidden = false
+  help.addEventListener('click', showKeys)
+}
+function pick(step) {
+  const cards = [...document.querySelectorAll('.list > .card[id]')]
+  const now = cards.indexOf(document.activeElement?.closest?.('.card[id]'))
+  const next =
+    cards[Math.min(cards.length - 1, Math.max(0, now < 0 ? 0 : now + step))]
+  if (!next) return
+  touched = next.id
+  next.focus({ preventScroll: true })
+  next.scrollIntoView({ block: 'nearest' })
+}
+document.addEventListener('keydown', (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey || !help) return
+  if (event.target.matches('input')) {
+    if (event.key === 'Escape') event.target.blur()
+    return
+  }
+  if (document.querySelector('dialog[open]')) return
+  const card = document.activeElement?.closest?.('.card[id]')
+  const act = {
+    '/': () => field.focus(),
+    '?': showKeys,
+    j: () => pick(1),
+    k: () => pick(-1),
+    d: () => card && startOf(card)?.click(),
+    o: () => card?.querySelector('.btn.open')?.click(),
+    a: () => card && stopOf(card)?.click(),
+  }[event.key.toLowerCase()]
+  if (!act || event.repeat) return
+  event.preventDefault()
+  act()
+})
+
 tick()
+follow()
+showTicks()
 setInterval(tick, 1000)
 
 const events = new EventSource('/events')
@@ -451,7 +759,9 @@ events.addEventListener('error', () => {
 })
 // Back on the page (a phone wakes up): what happened meanwhile.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refresh()
+  if (document.hidden) return
+  ready = false
+  refresh()
 })
 // Should the stream stay silent: once a minute anyway.
 setInterval(refresh, 60_000)
