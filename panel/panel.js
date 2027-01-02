@@ -664,6 +664,73 @@ function letGo(event) {
 document.addEventListener('pointerup', letGo)
 document.addEventListener('pointercancel', letGo)
 
+// ---- The bell: a notification when a site is ready ----
+
+async function ring() {
+  const bell = document.querySelector('.bell')
+  if (!bell) return
+  const show = (on) => bell.setAttribute('aria-pressed', String(on))
+  const tell = (what, endpoint) =>
+    fetch('/cloche', {
+      method: 'POST',
+      body: new URLSearchParams({ do: what, endpoint }),
+    }).then((res) => res.ok)
+  const note = (words) => {
+    const toast = say(words, '')
+    setTimeout(() => toast.remove(), 6000)
+  }
+  const able =
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    'Notification' in window
+  if (!able) {
+    // On an iPhone, only the app on the home screen may be told.
+    if (!/iPhone|iPad/.test(navigator.userAgent)) return
+    bell.hidden = false
+    bell.addEventListener('click', () =>
+      note('Ajoute d’abord Aperçus à ton écran d’accueil, puis ouvre-le de là.'),
+    )
+    return
+  }
+  const known = await navigator.serviceWorker.getRegistration()
+  let device = await known?.pushManager.getSubscription()
+  if (device && Notification.permission !== 'granted') device = null
+  show(Boolean(device))
+  bell.hidden = false
+  // Said again at each visit: the engine forgets a device that went silent.
+  if (device) tell('on', device.endpoint).catch(() => {})
+  bell.addEventListener('click', async () => {
+    bell.disabled = true
+    try {
+      if (device) {
+        await tell('off', device.endpoint)
+        await device.unsubscribe()
+        device = null
+        note('Tu ne seras plus prévenu.')
+      } else if ((await Notification.requestPermission()) !== 'granted') {
+        note('Ton appareil refuse les notifications d’Aperçus.')
+      } else {
+        const worker = await navigator.serviceWorker.register('/sw.js')
+        await navigator.serviceWorker.ready
+        const made = await worker.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: bell.dataset.key,
+        })
+        if (!(await tell('on', made.endpoint))) {
+          await made.unsubscribe()
+          throw new Error('refused')
+        }
+        device = made
+        note('Tu seras prévenu quand un site est prêt.')
+      }
+    } catch {
+      note('Ça n’a pas marché. Réessaie.')
+    }
+    show(Boolean(device))
+    bell.disabled = false
+  })
+}
+
 // ---- The keyboard ----
 
 const KEYS = [
@@ -743,6 +810,7 @@ document.addEventListener('keydown', (event) => {
 tick()
 follow()
 showTicks()
+ring().catch(() => {})
 setInterval(tick, 1000)
 
 const events = new EventSource('/events')

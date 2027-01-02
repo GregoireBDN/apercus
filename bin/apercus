@@ -132,6 +132,10 @@ TOKEN_WARN_DAYS=${PREVIEW_TOKEN_WARN_DAYS:-31}
 # OnUnitInactiveSec), for the panel's countdown. Set both together.
 SYNC_EVERY=${PREVIEW_SYNC_EVERY:-30}
 
+# A picture of each site on its card, taken by this browser (pinned by digest).
+PICTURES=${PREVIEW_PICTURES:-1}
+BROWSER_IMAGE=${PREVIEW_BROWSER_IMAGE:-chromedp/headless-shell@sha256:4e0b5aa7371da0f37d5aec4287254ee074753ad220a25206332a11459ae2e0b0}
+
 # Seconds `apply` waits for a sync under way (apercus-apply.service has ten
 # minutes).
 APPLY_WAIT=${PREVIEW_APPLY_WAIT:-480}
@@ -660,7 +664,7 @@ remove() {
     done
   fi
   rm -rf -- "${PREVIEWS_DIR:?}/pr-${n:?}"
-  rm -f -- "${REQUESTS_DIR:?}/${PROJECT:?}-pr-${n:?}.json"
+  rm -f -- "${REQUESTS_DIR:?}/${PROJECT:?}-pr-${n:?}.json" "${PUBLIC_DIR:?}/images/${PROJECT:?}-pr-${n:?}.jpg"
 }
 
 # The settings asked for pull request N, checked against the allow-list:
@@ -1096,29 +1100,110 @@ took() {
   echo "$((seconds > 0 ? seconds : 1))" >"$file"
 }
 
+# push ARGS... — lib/push.py, which tells the owner's devices. Never fails a
+# run: without it the panel still says everything.
+push() {
+  local out
+  [[ -d $PUBLIC_DIR ]] || return 0
+  out=$(ROOT=$ROOT PUBLIC_DIR=$PUBLIC_DIR REQUESTS_DIR=$REQUESTS_DIR DOMAIN=$DOMAIN python3 -I "$LIB/push.py" "$@" 2>/dev/null) ||
+    { log "push: failed"; return 0; }
+  [[ -z $out ]] || log "push: $out"
+}
+
+# picture N — a picture of the site's first screen, as on a phone, for its
+# card: once per version, whatever comes out of it. Chromium runs in its own
+# container, on the previews' network only, where every name leads to Caddy:
+# no way out, no right, no file, little memory. lib/picture.mjs speaks to it
+# from a second one, which shares its loopback. Without a picture the card is
+# as before.
+picture() {
+  local n=$1 version dir=$PREVIEWS_DIR/pr-$1 file=$PUBLIC_DIR/images/$PROJECT-pr-$1.jpg node size
+  local jail=(--rm --read-only --user 65534:65534 --cap-drop ALL
+    --security-opt no-new-privileges --log-driver none --cpus 1 --pids-limit 200)
+  version=$(running_version "$n")
+  [[ $(cat "$dir/.picture" 2>/dev/null) != "$version" ]] || return 1
+  echo "$version" >"$dir/.picture"
+  mkdir -p "$PUBLIC_DIR/images"
+  node=$(sed -n 's/^    image: //p' "$PANEL_DIR/compose.yml")
+  docker rm -f apercus-browser apercus-picture >/dev/null 2>&1 || true
+  if docker run -d --name apercus-browser "${jail[@]}" --network "$NETWORK" \
+    --tmpfs /tmp:size=96m,mode=1777 --shm-size 64m --memory 512m --memory-swap 512m -e HOME=/tmp \
+    --entrypoint /headless-shell/headless-shell "$BROWSER_IMAGE" --no-sandbox --disable-gpu \
+    --user-data-dir=/tmp/profile --remote-debugging-port=9222 \
+    '--host-resolver-rules=MAP * caddy' about:blank >/dev/null 2>&1; then
+    timeout -k 5 30 docker run -i --name apercus-picture "${jail[@]}" --network container:apercus-browser \
+      --memory 128m "$node" node --input-type=module - "https://$PROJECT-pr-$n.$DOMAIN/" \
+      <"$LIB/picture.mjs" 2>/dev/null | head -c 1000001 >"$file.tmp" || true
+  fi
+  docker rm -f apercus-browser apercus-picture >/dev/null 2>&1 || true
+  # An empty page makes a very small file: nothing to recognise there.
+  size=$(stat -c %s "$file.tmp" 2>/dev/null || echo 0)
+  if ((size > 4000 && size <= 1000000)) && [[ $(head -c 2 "$file.tmp" | od -An -tx1) == " ff d8" ]]; then
+    chmod 644 "$file.tmp"
+    mv -f "$file.tmp" "$file"
+    log "$PROJECT-pr-$n: picture taken"
+  else
+    rm -f "${file:?}.tmp"
+    log "$PROJECT-pr-$n: no picture"
+  fi
+}
+
+# pictures — one picture at most in a run, and only when nobody waits for a
+# start: it takes several seconds.
+pictures() {
+  local dir n
+  [[ $PICTURES == 1 && -d $PUBLIC_DIR && ! -e $ROOT/.pictured ]] || return 0
+  for dir in "$PREVIEWS_DIR"/pr-*; do
+    n=${dir##*/pr-}
+    [[ -d $dir ]] && valid_number "$n" && ! asleep "$n" && [[ ! -e $dir/.failed && -n $(running_version "$n") ]] || continue
+    picture "$n" || continue
+    : >"$ROOT/.pictured"
+    write_index
+    return 0
+  done
+}
+
+# take_picture — the browser first: pulled once, tried again every hour when
+# the registry does not answer.
+take_picture() {
+  [[ $PICTURES == 1 ]] || return 0
+  rm -f "${ROOT:?}/.pictured"
+  if ! docker image inspect "$BROWSER_IMAGE" >/dev/null 2>&1; then
+    [[ -z $(find "$ROOT/.no-browser" -mmin -60 2>/dev/null) ]] || return 0
+    touch "$ROOT/.no-browser"
+    timeout 120 docker pull -q "$BROWSER_IMAGE" >/dev/null 2>&1 || { log "pictures: no browser"; return 0; }
+  fi
+  each pictures
+  rm -f "${ROOT:?}/.pictured"
+}
+
 # deploy_kept — wakes the kept previews that sleep, and deploys those whose
 # images are new. One the owner stopped since the plan stays as it is.
 deploy_kept() {
-  local n sha action failed=0 fetched=0
+  local n sha action failed=0 fetched=0 before told
   if held; then return 0; fi
   while read -r n sha action _ <&3; do
     [[ $action != keep ]] || continue
     open_pulls again >/dev/null || true
+    # A newer commit of a site already open tells nobody.
+    told=up before=
+    asleep "$n" || before=$(running_version "$n")
     if [[ $(wanted "$n") == off ]]; then
-      :
+      told=
     elif [[ $action == wake ]]; then
-      if wake "$n"; then took "$n" wake; else failed=1; fi
+      if wake "$n"; then took "$n" wake; else failed=1 told=failed; fi
     else
       if ((!fetched)); then
         fetch_compose_files || failed=1
         fetched=1
       fi
-      if deploy "$n" "pr-$n-${sha:0:7}"; then took "$n" deploy; else failed=1; fi
+      if deploy "$n" "pr-$n-${sha:0:7}"; then took "$n" deploy; else failed=1 told=failed; fi
     fi
     rm -f "${PREVIEWS_DIR:?}/pr-${n:?}/.deploying" "${PREVIEWS_DIR:?}/pr-${n:?}/.step"
     # Stopped before its first deploy: nothing to keep.
     rmdir "$PREVIEWS_DIR/pr-$n" 2>/dev/null || true
     write_index
+    [[ -z $told || -n $before ]] || push send "$PROJECT" "$n" "$told"
   done 3<"$KEEP"
   return "$failed"
 }
@@ -1181,7 +1266,9 @@ sync() {
   # one SYNC_EVERY seconds after this run ends.
   CHECKED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   apply_asked || failed=1
+  push key
   panel || failed=1
+  [[ -n $(each_name start_asked) ]] || take_picture || true
   return "$failed"
 }
 

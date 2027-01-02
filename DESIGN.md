@@ -113,6 +113,8 @@ Demander de fusionner remplace le bandeau par la question. En échec, la ligne d
 - Un aperçu est **éteint** par défaut. « Démarrer le serveur » l'allume et ne l'ouvre pas : « Ouvrir le site » prend sa place dès qu'il répond. Le bouton dit déjà le temps qu'il faut (« ~40 s »), une fois un démarrage mesuré.
 - Tout ce qui sort du panneau (le site, GitHub, Claude) s'ouvre dans un nouvel onglet.
 - « Éteints » montre les 5 derniers modifiés ou arrêtés, puis « Voir les 12 autres ».
+- La cloche, dans l'en-tête, prévient cet appareil quand un site est prêt ou n'a pas pu démarrer ; pleine quand c'est actif. Sur iPhone, seulement depuis l'écran d'accueil.
+- L'image du site (56 × 70) est à droite du titre, dès qu'une a été prise ; sans elle, la carte ne change pas.
 - « Chercher », dans l'en-tête, suit chaque lettre : titre, phrase, numéro, app, sans accents ni majuscules. Ce qu'on cherche reste quand on agit sur une carte.
 - Le repère dit quand la pull request a changé : `#1388 · il y a 2 h`.
 - Éteint et à valider, il garde sa carte pleine, en haut de la liste (« À valider · éteint »). Les autres ont une carte en creux (un filet, pas de fond), comme une place libre, sous « Éteints ».

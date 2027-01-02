@@ -51,6 +51,12 @@ if [[ $1 == volume ]]; then
   echo "volume $*" >>"$FAKE_STATE/calls"
   exit 0
 fi
+if [[ $1 == rm || "$1 $2" == 'image inspect' ]]; then exit 0; fi
+if [[ $1 == run ]]; then
+  echo "$*" >>"$FAKE_STATE/browser"
+  [[ $* != *apercus-picture* ]] || cat "$FAKE_STATE/picture" 2>/dev/null || true
+  exit 0
+fi
 [[ $1 == compose ]] || { echo "fake docker: unexpected $*" >&2; exit 99; }
 shift
 project= files=() args=()
@@ -121,6 +127,11 @@ cat >"$work/bin/curl" <<'SHIM'
 set -euo pipefail
 echo "$*" >>"$FAKE_STATE/curl-args"
 config=$(cat)
+if [[ $config == 'url = '* ]]; then
+  echo "$config" >>"$FAKE_STATE/pushed"
+  if [[ $config == *gone* ]]; then printf 410; else printf 201; fi
+  exit 0
+fi
 grep -q 'header = "Authorization: Bearer test-token-0123"' <<<"$config" && auth=token || auth=none
 data=
 for arg in "$@"; do [[ $arg == @* ]] && data=$(cat "${arg#@}"); done
@@ -205,6 +216,66 @@ capi-pr-12 exec" ]]'
 check ".env has its own secrets and the version" 'grep -q "^CAPI_VERSION=pr-12-aaaaaaa$" "$srv/capi/pr-12/.env" && grep -q "^DB_VOLUME=capi-pr-12_db_data$" "$srv/capi/pr-12/.env" && grep -Eq "^JWT_SECRET=[0-9a-f]{64}$" "$srv/capi/pr-12/.env"'
 check ".env is private" '[[ $(stat -c %a "$srv/capi/pr-12/.env") == 600 ]]'
 check ".env has the API's database password" 'grep -Eq "^APP_DB_PASSWORD=[0-9a-f]{64}$" "$srv/capi/pr-12/.env"'
+secret=$(grep JWT_SECRET "$srv/capi/pr-12/.env")
+
+echo "# a picture of the site on its card"
+shot=$srv/public/images/capi-pr-12.jpg
+check "nothing recognisable: no picture, no failure" '[[ ! -e $shot ]] && grep -q "capi-pr-12: no picture" "$work/out"'
+check "the browser has no right, no file and no way out" 'for word in "--cap-drop ALL" --read-only "no-new-privileges" "--network previews" "--memory 512m" "MAP \* caddy"; do grep -- "apercus-browser --rm" "$state/browser" | grep -q -- "$word" || exit 1; done; ! grep -qE -- "-v |--volume|--mount|docker.sock|--privileged" "$state/browser"'
+: >"$state/browser"
+run sync
+check "once per version" '[[ ! -s $state/browser ]]'
+{ printf '\xff\xd8'; head -c 9000 /dev/zero; } >"$state/picture"
+rm "$srv/capi/pr-12/.picture"
+run sync
+check "taken: published, and named in the index" '[[ -s $shot && $(stat -c %a "$shot") == 644 ]] && grep -Eq "\"image\": \"[0-9a-f]{8}\"" "$srv/public/index.json"'
+
+echo "# the owner's devices are told when a site is ready"
+check "the key: private in the folder, its public half published" '[[ $(stat -c %a "$srv/push.pem") == 600 ]] && grep -Eq "\"key\": \"B[A-Za-z0-9_-]{86}\"" "$srv/public/push.json" && ! grep -rq "PRIVATE KEY" "$srv/public"'
+device() { echo "{\"endpoint\": \"$2\"}" >"$srv/requests/push-$1.json"; }
+device a https://web.push.apple.com/QAbc
+device b https://fcm.googleapis.com/fcm/send/gone
+device c https://evil.example/web.push.apple.com/x
+device d 'https://web.push.apple.com/x\"\nurl = \"https://evil.example/'
+run sync
+check "nothing new: nobody is told" '[[ ! -e $state/pushed ]]'
+pulls 12:5 13:4
+image 13
+run sync
+check "ready: each known service once, no other address" '[[ $(grep -c "^url" "$state/pushed") == 2 ]] && ! grep -q evil "$state/pushed"'
+check "a device gone is forgotten" '[[ -e $srv/requests/push-a.json && ! -e $srv/requests/push-b.json ]]'
+check "what was ready is published, the token is not in a command line" 'grep -q "\"number\": 13, \"state\": \"up\"" "$srv/public/push.json" && ! grep -q vapid "$state/curl-args"'
+check "signed by the key, for that service" 'python3 - "$state/pushed" "$srv/push.pem" <<"PY"
+import base64, json, re, subprocess, sys, tempfile
+line = re.search(r"apple.*\n.*vapid t=([^,]+), k=", open(sys.argv[1]).read())
+head, claims, sign = line[1].split(".")
+un = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+assert json.loads(un(claims))["aud"] == "https://web.push.apple.com"
+raw = un(sign)
+assert len(raw) == 64
+def part(b):
+    b = b.lstrip(b"\0")
+    b = b"\0" + b if b[0] > 127 else b
+    return b"\x02" + bytes([len(b)]) + b
+body = part(raw[:32]) + part(raw[32:])
+pub = subprocess.run(["openssl", "pkey", "-in", sys.argv[2], "-pubout"], capture_output=True, check=True).stdout
+with tempfile.NamedTemporaryFile() as p, tempfile.NamedTemporaryFile() as s:
+    p.write(pub); p.flush(); s.write(b"\x30" + bytes([len(body)]) + body); s.flush()
+    subprocess.run(["openssl", "dgst", "-sha256", "-verify", p.name, "-signature", s.name], input=(head + "." + claims).encode(), check=True, stdout=subprocess.DEVNULL)
+PY'
+: >"$state/pushed"
+pulls 12:5 13:4:GregoireBDN/capi:b
+image 13 b
+run sync
+check "a newer commit of a site already open tells nobody" '[[ ! -s $state/pushed ]]'
+pulls 12:5
+run sync
+check "closed: its picture goes too" '[[ ! -e $srv/public/images/capi-pr-13.jpg ]]'
+
+reset
+pulls 12:5
+image 12
+run sync
 secret=$(grep JWT_SECRET "$srv/capi/pr-12/.env")
 
 echo "# the same commit again does nothing"

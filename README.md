@@ -80,7 +80,9 @@ Dans une PR, « ## Aperçu » donne son nom à la carte, et « ## À tester » s
   app/          ce dépôt
   capi/pr-12/   un aperçu
   public/       la liste lue par le panneau et le portail
-  requests/     ce que le panneau demande
+  public/images/  l'image de chaque site, prise par un navigateur sans accès à internet (PREVIEW_PICTURES=0 l'arrête)
+  push.pem      la clé des notifications, créée par le moteur ; elle ne sort jamais du serveur
+  requests/     ce que le panneau demande, et les appareils à prévenir
   github.env    jeton GitHub (lecture des listes, fusion, Expo) et identité du propriétaire (mode 600)
   panel.env     PANEL_UID et PANEL_GID
 ```

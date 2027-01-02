@@ -408,6 +408,36 @@ ul {
   background: var(--danger);
   color: var(--on-danger);
 }
+/* L'image du site, à droite du titre. */
+.pictured {
+  grid-template-columns: minmax(0, 1fr) 56px;
+  grid-template-rows: auto 1fr;
+  column-gap: var(--space-3);
+}
+.shot {
+  grid-area: 1 / 2 / 3 / 3;
+  width: 56px;
+  height: 70px;
+  border-radius: var(--radius-sm);
+  outline: 1px solid var(--fill);
+  object-fit: cover;
+  object-position: top;
+}
+/* La cloche : pleine quand l'appareil est prévenu. */
+.bell:not([hidden]) {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: var(--radius-md);
+  background: var(--fill);
+  color: inherit;
+}
+.bell[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--surface);
+}
 /* Les raccourcis, pour un ordinateur. */
 .keys-help {
   display: none;
