@@ -844,4 +844,4 @@ for pid in "${pids[@]}"; do
   wait "${pid#*:}" || fails=1
   cat "$work/${pid%%:*}.log"
 done
-exit "$fails"
+((fails == 0))

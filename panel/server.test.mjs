@@ -98,6 +98,7 @@ const {
   wait,
   about,
   lasts,
+  ago,
   inTransition,
   testSteps,
   nextCheck,
@@ -997,6 +998,50 @@ test('« Tout arrêter » stops what holds a place, and nothing from elsewhere',
   await assert.rejects(request(83))
   await assert.rejects(request(84))
   await writeIndex()
+})
+
+test('find one: search, pin, and the older ones folded', async () => {
+  const now = Math.floor(Date.now() / 1000)
+  const off = Array.from({ length: 8 }, (_, i) =>
+    preview(90 + i, {
+      state: 'idle',
+      updated: now - i * 7200 - 7200,
+      title: i === 7 ? 'Dépenses <b>partagées</b>' : `Titre ${i}`,
+    }),
+  )
+  await writeIndex([preview(12), ...off])
+  const page = async (query = '') =>
+    (await fetch(`${base}/app/capi${query}`)).text()
+  const ids = (html) =>
+    [...html.matchAll(/id="capi-pr-(\d+)"/g)].map((m) => Number(m[1]))
+  const html = await page()
+  assert.deepEqual(ids(html), [12, 90, 91, 92, 93, 94])
+  assert.match(html, /href="\/app\/capi\?tous=1" data-plain>Voir les 3 autres/)
+  assert.match(cardOf(html, 90), /data-at="\d+">il y a 2 h</)
+  assert.equal(ids(await page('?tous=1')).length, 9)
+  // One whose tiles are open is never folded.
+  assert.ok(ids(await page('?reglages=capi-pr-97')).includes(97))
+  // Accents, capitals, number; what is typed is escaped.
+  assert.deepEqual(ids(await page('?q=DEPENSES%20partag')), [97])
+  assert.deepEqual(ids(await page('?q=%2393')), [93])
+  assert.match(await page('?q=%22%3E%3Cb%3E'), /Rien pour « &quot;&gt;&lt;b&gt; »/)
+  // Pinned: first, in its own group, kept with the other settings.
+  const res = await post('/pr/capi/96', 'pin=on', {
+    'X-Panel-Page': '/?q=titre&tous=1',
+  })
+  assert.equal(res.headers.get('location'), '/?q=titre&tous=1#capi-pr-96')
+  await post('/pr/capi/96', 'autoSignIn=off')
+  assert.equal((await request(96)).pin, true)
+  const pinned = await page()
+  assert.deepEqual(ids(pinned).slice(0, 2), [96, 12])
+  assert.match(pinned, /Épinglés<\/h2>/)
+  await post('/pr/capi/96', 'pin=off')
+  assert.equal((await request(96)).pin, undefined)
+  await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-96.json'))
+  await writeIndex()
+  assert.equal(ago(30), "à l'instant")
+  assert.equal(ago(600), 'il y a 10 min')
+  assert.equal(ago(200_000), 'il y a 2 j')
 })
 
 test('a card with test steps links to its test page; one without does not', async () => {

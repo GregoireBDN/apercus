@@ -111,12 +111,15 @@ Demander de fusionner remplace le bandeau par la question. En échec, la ligne d
 - En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase (« Un aperçu s'éteint seul 2 h après ta dernière ouverture. »).
 - Un aperçu est **éteint** par défaut. « Démarrer le serveur » l'allume et ne l'ouvre pas : « Ouvrir le site » prend sa place dès qu'il répond. Le bouton dit déjà le temps qu'il faut (« ~40 s »), une fois un démarrage mesuré.
 - Tout ce qui sort du panneau (le site, GitHub, Claude) s'ouvre dans un nouvel onglet.
+- « Éteints » montre les 5 derniers modifiés ou arrêtés, puis « Voir les 12 autres ».
+- « Chercher », dans l'en-tête, suit chaque lettre : titre, phrase, numéro, app, sans accents ni majuscules. Ce qu'on cherche reste quand on agit sur une carte.
+- Le repère dit quand la pull request a changé : `#1388 · il y a 2 h`.
 - Éteint et à valider, il garde sa carte pleine, en haut de la liste (« À valider · éteint »). Les autres ont une carte en creux (un filet, pas de fond), comme une place libre, sous « Éteints ».
 - Un aperçu qui tourne dit quand il s'éteint (« S'éteint dans 1 h 20 »). Sous une heure, « Prolonger » lui rend son temps entier.
 - Arrêter n'a pas de question : la carte pâlit et un bandeau en bas laisse cinq secondes pour « Annuler ». Quitter la page confirme l'arrêt. « Tout arrêter » est dans les places, dès que deux tournent.
 - Le carré rouge est au bout de la ligne du serveur dès qu'il tourne ou se prépare ; sur une carte qui attend une place, il la retire de l'attente.
 - Quand toutes les places sont prises, « Démarrer le serveur » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
-- Les groupes, dans l'ordre : À valider (éteints compris), En marche, En préparation, En échec, En cours de suppression, En attente, Éteints.
+- Les groupes, dans l'ordre : Épinglés (par « Épingler en haut », derrière les trois points), À valider (éteints compris), En marche, En préparation, En échec, En cours de suppression, En attente, Éteints.
 
 ## Mouvement
 

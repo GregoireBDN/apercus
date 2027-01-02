@@ -11,6 +11,18 @@
 const here = () => location.pathname + location.search
 const isList = (path) => path === '/' || /^\/app\/[^/]+$/.test(path)
 
+// What the owner looks for, and the whole list asked: they stay in the address
+// whatever is touched next.
+const KEPT = ['q', 'tous']
+function keep(address) {
+  const url = new URL(address, location.origin)
+  const now = new URLSearchParams(location.search)
+  for (const name of KEPT)
+    if (now.has(name) && !url.searchParams.has(name))
+      url.searchParams.set(name, now.get(name))
+  return url.pathname + url.search
+}
+
 let turn = 0
 let lost = false
 // The card last touched: when the list is sorted again, it is the one that
@@ -58,6 +70,14 @@ const tellLost = () => {
 
 // ---- The time left: counted down every second ----
 
+/** The same words as `ago` in server.mjs. */
+function ago(gone) {
+  if (gone < 90) return "à l'instant"
+  if (gone < 3600) return `il y a ${Math.round(gone / 60)} min`
+  if (gone < 86_400) return `il y a ${Math.round(gone / 3600)} h`
+  return `il y a ${Math.round(gone / 86_400)} j`
+}
+
 /** The same words as `lasts` in server.mjs. */
 function lasts(left) {
   const minutes = Math.max(1, Math.round(left / 60))
@@ -74,6 +94,10 @@ const about = (left) =>
     : `~${Math.max(5, Math.ceil(left / 5) * 5)} s`
 
 function tick() {
+  for (const mark of document.querySelectorAll('[data-at]')) {
+    const text = ago((Date.now() + skew) / 1000 - Number(mark.dataset.at))
+    if (mark.textContent !== text) mark.textContent = text
+  }
   for (const mark of document.querySelectorAll('[data-until]')) {
     const left = (Number(mark.dataset.until) - Date.now() - skew) / 1000
     if (mark.textContent !== lasts(left)) mark.textContent = lasts(left)
@@ -99,7 +123,7 @@ function tick() {
 function source(node) {
   const copy = node.cloneNode(true)
   copy.classList.remove('changed', 'leaving')
-  for (const mark of copy.querySelectorAll('[data-until]'))
+  for (const mark of copy.querySelectorAll('[data-until], [data-at]'))
     mark.textContent = ''
   for (const block of copy.querySelectorAll('.wait[data-since]')) {
     block.querySelector('.wait-left').textContent = ''
@@ -261,7 +285,10 @@ document.addEventListener('click', async (event) => {
   // A card's link names its app's page: from « Tout », it opens on « Tout ».
   const path =
     location.pathname === '/' && link.closest('.card') ? '/' : link.pathname
-  const address = path + link.search
+  const address =
+    link.dataset.plain === undefined
+      ? keep(path + link.search)
+      : link.pathname + link.search
   if (link.pathname !== location.pathname && link.matches('.app-tab'))
     open(link)
   else link.classList.add('loading')
@@ -304,7 +331,7 @@ async function post(action, body) {
   const shown = await load(action, {
     method: 'POST',
     body,
-    headers: { 'X-Panel-Page': location.pathname },
+    headers: { 'X-Panel-Page': here() },
   })
   // Refused, or the panel away: the plain way, which says why.
   if (!shown) return location.reload()
@@ -338,7 +365,7 @@ function stopLater(action, body, card) {
   const words = document.createElement('p')
   const title = card?.querySelector('.title')?.textContent
   words.textContent = title
-    ? `« ${title} » s'arrête`
+    ? `«\u00a0${title}\u00a0» s'arrête`
     : "Tous les aperçus s'arrêtent"
   const undo = document.createElement('button')
   undo.className = 'btn small'
@@ -376,7 +403,37 @@ addEventListener('pagehide', () => {
   fetch(action, { method: 'POST', body, keepalive: true }).catch(() => {})
 })
 
-addEventListener('popstate', refresh)
+// ---- Looking for one: the list follows each letter ----
+
+const field = document.querySelector('.search input')
+let typing = 0
+function look() {
+  const url = new URL(location.href)
+  url.hash = ''
+  for (const name of [...url.searchParams.keys()])
+    if (name !== 'tous') url.searchParams.delete(name)
+  if (field.value.trim()) url.searchParams.set('q', field.value.trim())
+  history.replaceState(null, '', url)
+  touched = ''
+  scrollTo(0, 0)
+  document.querySelector('.list').scrollTo(0, 0)
+  return load(here())
+}
+field?.addEventListener('input', () => {
+  clearTimeout(typing)
+  typing = setTimeout(look, 150)
+})
+field?.form.addEventListener('submit', (event) => {
+  event.preventDefault()
+  field.blur()
+  clearTimeout(typing)
+  look()
+})
+
+addEventListener('popstate', () => {
+  if (field) field.value = new URLSearchParams(location.search).get('q') ?? ''
+  refresh()
+})
 tick()
 setInterval(tick, 1000)
 

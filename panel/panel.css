@@ -364,6 +364,7 @@ ul {
 }
 .card-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-4);
@@ -472,6 +473,53 @@ ul {
   color: var(--signal-red);
   fill: currentColor;
 }
+.stop-all {
+  white-space: nowrap;
+}
+.btn.fold {
+  color: var(--muted);
+}
+.pinned {
+  display: grid;
+  color: var(--muted);
+}
+.when {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Chercher : dans l'en-tête, à droite du nom. */
+.search {
+  flex: 0 1 280px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--fill);
+  color: var(--muted);
+}
+.search:focus-within {
+  outline: 3px solid var(--link);
+  outline-offset: 2px;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: var(--tap);
+  padding: 0;
+  border: 0;
+  outline: 0;
+  appearance: none;
+  background: none;
+  color: var(--ink);
+  font: 400 16px/20px var(--font-sans);
+}
+.search input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
 /* L'heure d'extinction d'un aperçu qui tourne. */
 .sleep {
   display: flex;
@@ -570,6 +618,9 @@ ul {
 }
 /* Les plus petits téléphones : les mots d'abord. */
 @container (max-width: 310px) {
+  .when {
+    display: none;
+  }
   .card-bar .btn:not(.second) .ico {
     display: none;
   }
