@@ -353,12 +353,26 @@ asleep() { [[ -e $PREVIEWS_DIR/pr-$1/.asleep ]]; }
 
 # wanted N — `on`, `off`, `auto` or `-` for an open pull request, as of the
 # last open_pulls; empty when it is closed.
-wanted() { sed -n "s/^$1 //p" "$OPEN" 2>/dev/null || true; }
+wanted() { sed -n "s/^$1 \([a-z-]*\).*/\1/p" "$OPEN" 2>/dev/null || true; }
 
 # The image tag whose deploy last failed, empty when none: it is not tried
 # again until the pull request gets a new commit.
 failed_version() {
-  cat "$PREVIEWS_DIR/pr-$1/.failed" 2>/dev/null || true
+  head -n 1 "$PREVIEWS_DIR/pr-$1/.failed" 2>/dev/null || true
+}
+
+# retried N AT — whether the owner asked for it again (AT, in seconds) after
+# its deploy failed: « Réessayer » on the panel.
+retried() {
+  local failed
+  failed=$(stat -c %Y "$PREVIEWS_DIR/pr-$1/.failed" 2>/dev/null) || return 1
+  ((${2:-0} > failed))
+}
+
+# step N images|data|site — where a start is, for the panel, told at once.
+step() {
+  echo "$2" >"$PREVIEWS_DIR/pr-$1/.step"
+  write_index || true
 }
 
 # compose_policy COMPOSE-ARGS... — the policy check on that
@@ -537,7 +551,7 @@ refused() {
 
 # deploy N VERSION — returns non-zero (and stops the preview) on failure.
 deploy() {
-  local n=$1 version=$2 dir=$PREVIEWS_DIR/pr-$1 config
+  local n=$1 version=$2 dir=$PREVIEWS_DIR/pr-$1 config why
   log "$PROJECT-pr-$n: deploying $version (was: $(running_version "$n"))"
   mkdir -p "$dir"
   rm -f "${dir:?}/.asleep"
@@ -549,22 +563,27 @@ deploy() {
   # shellcheck disable=SC2086 # SERVICES: one service per word
   if ! config=$(compose_in "$n" config); then
     log "$PROJECT-pr-$n: invalid compose configuration"
+    why=config
   elif refused "$n" "$version" "$config"; then
-    :
-  elif compose_in "$n" pull $SERVICES && setup "$n" && compose_in "$n" up -d --remove-orphans; then
+    why=refused
+  elif why=images && step "$n" images && compose_in "$n" pull $SERVICES &&
+    why=data && step "$n" data && setup "$n" &&
+    why=start && step "$n" site && compose_in "$n" up -d --remove-orphans; then
+    why=health
     if wait_healthy "$n"; then
       log "$PROJECT-pr-$n: $version is up at https://$PROJECT-pr-$n.$DOMAIN"
       rm -f "${dir:?}/.failed"
       return 0
     fi
   else
-    log "$PROJECT-pr-$n: deploy step failed"
+    log "$PROJECT-pr-$n: deploy step failed ($why)"
   fi
   # Free the memory and remember the failure: the next commit of the pull
-  # request is tried, not this one again.
+  # request is tried, or this one when the owner asks again. The second line
+  # says why, for the panel.
   compose_in "$n" down --remove-orphans || true
   write_env "$n" ""
-  echo "$version" >"$dir/.failed"
+  printf '%s\n%s\n' "$version" "$why" >"$dir/.failed"
   return 1
 }
 
@@ -601,7 +620,7 @@ wake() {
 stop_asked() {
   local n want dir failed=0
   open_pulls again >/dev/null || return 0
-  while read -r n want <&5; do
+  while read -r n want _ <&5; do
     dir=$PREVIEWS_DIR/pr-$n
     [[ $want == off && -d $dir && ! -e $dir/.deploying && ! -e $dir/.removing ]] || continue
     asleep "$n" || sleep_preview "$n" || failed=1
@@ -609,13 +628,14 @@ stop_asked() {
   return "$failed"
 }
 
-# start_asked — whether the owner opened a preview that does not run.
+# start_asked — whether the owner opened a preview that does not run, or asked
+# again for one that failed.
 start_asked() {
-  local n want
+  local n want at
   [[ -f $OPEN ]] || return 1
-  while read -r n want; do
+  while read -r n want at; do
     [[ $want == on ]] || continue
-    if [[ ! -d $PREVIEWS_DIR/pr-$n ]] || asleep "$n"; then return 0; fi
+    if [[ ! -d $PREVIEWS_DIR/pr-$n ]] || asleep "$n" || retried "$n" "$at"; then return 0; fi
   done <"$OPEN"
   return 1
 }
@@ -981,7 +1001,7 @@ builds() {
 plan() {
   local pulls n sha visual updated asked version there found=0 waiting=() dir held=0
   # Left by a run that was stopped halfway: this run decides again.
-  rm -f "${PREVIEWS_DIR:?}"/pr-*/.deploying "${PREVIEWS_DIR:?}"/pr-*/.removing
+  rm -f "${PREVIEWS_DIR:?}"/pr-*/.deploying "${PREVIEWS_DIR:?}"/pr-*/.removing "${PREVIEWS_DIR:?}"/pr-*/.step
   : >"$PLAN"
   if ! pulls=$(open_pulls); then
     log "$PROJECT: could not read the open pull requests; nothing changed"
@@ -1002,7 +1022,8 @@ plan() {
     # What becomes of the version it has: left running, or woken.
     there=keep
     ! asleep "$n" || there=wake
-    if [[ $(running_version "$n") == "$version" || $(failed_version "$n") == "$version" ]]; then
+    if [[ $(running_version "$n") == "$version" ]] ||
+      { [[ $(failed_version "$n") == "$version" ]] && ! retried "$n" "$asked"; }; then
       echo "$n $sha $there $visual $updated $asked" >>"$PLAN"
     elif image_exists "$version"; then
       echo "$n $sha deploy $visual $updated $asked" >>"$PLAN"
@@ -1094,7 +1115,7 @@ deploy_kept() {
       fi
       if deploy "$n" "pr-$n-${sha:0:7}"; then took "$n" deploy; else failed=1; fi
     fi
-    rm -f "${PREVIEWS_DIR:?}/pr-${n:?}/.deploying"
+    rm -f "${PREVIEWS_DIR:?}/pr-${n:?}/.deploying" "${PREVIEWS_DIR:?}/pr-${n:?}/.step"
     # Stopped before its first deploy: nothing to keep.
     rmdir "$PREVIEWS_DIR/pr-$n" 2>/dev/null || true
     write_index

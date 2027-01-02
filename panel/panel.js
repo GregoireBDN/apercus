@@ -68,7 +68,7 @@ function tick() {
   for (const block of document.querySelectorAll('.wait[data-since]')) {
     const gone = (Date.now() + skew - Number(block.dataset.since)) / 1000
     const takes = Number(block.dataset.takes)
-    const text = gone >= takes ? 'Bientôt prête' : about(takes - gone)
+    const text = gone >= takes ? 'bientôt' : about(takes - gone)
     const left = block.querySelector('.wait-left')
     if (left.textContent !== text) left.textContent = text
     // Never full before it is ready.

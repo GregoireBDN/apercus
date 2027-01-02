@@ -106,6 +106,8 @@ def iso(at):
 def took(action):
     value = read(os.path.join(root, ".took-" + action)).strip()
     return int(value) if re.fullmatch(r"[1-9][0-9]{0,4}", value) else 0
+STEPS = ("images", "data", "site")
+REASONS = ("config", "refused", "images", "data", "start", "health")
 # Why a preview the owner opened does not run yet: its commit's images.
 WAITS = ("building", "build-failed", "no-image")
 previews = []
@@ -144,6 +146,10 @@ for d in glob.glob(os.path.join(root, "pr-*")):
             pass
     elif state == "building":
         since = str(build.get("since") or "")[:20]
+    elif state == "failed":
+        since = iso(os.stat(os.path.join(d, ".failed")).st_mtime)
+    step = read(os.path.join(d, ".step")).strip()
+    why = (read(os.path.join(d, ".failed")).split() + ["", ""])[1]
     review = not info.get("draft") and bool(review_labels & set(labels))
     # The commit under test: the pull request's head, when it is the one running.
     tested = sha if review and len(sha) == 40 and version.endswith("-" + sha[:7]) else ""
@@ -162,6 +168,10 @@ for d in glob.glob(os.path.join(root, "pr-*")):
         # A newer commit of a running preview whose images are being built.
         "updating": state == "up" and build.get("state") == "building",
         "since": since,
+        # Where a full start is (a wake has no steps); why the last one failed.
+        "step": step if state == "starting" and step in STEPS else "",
+        "why": why if state == "failed" and why in REASONS else "",
+        "run": str(build.get("run") or ""),
         # Seconds: its next start (or the one under way), and its images.
         "takes": took(action if action in ("wake", "deploy") else "deploy"),
         "buildTakes": build.get("takes") or 0,
@@ -199,7 +209,7 @@ for n, info in meta.items():
         "summary": str(info.get("summary") or "")[:200],
         "labels": labels, "visual": "visuel" in labels,
         "state": state, "updating": False, "since": str(build.get("since") or "")[:20] if wanted else "",
-        "takes": took("deploy"), "buildTakes": build.get("takes") or 0,
+        "run": str(build.get("run") or ""), "takes": took("deploy"), "buildTakes": build.get("takes") or 0,
         "version": "", "url": "https://%s-pr-%s.%s" % (project, n, domain),
         "pullUrl": "https://github.com/%s/pull/%s" % (repo, n),
         "review": not info.get("draft") and bool(review_labels & set(labels)),

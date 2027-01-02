@@ -567,11 +567,16 @@ const ASK_LOST = 180
 /** A start or a stop asked on the panel that the engine has not done yet. */
 function askPending(preview, request) {
   if (!validAsk(request.preview)) return ''
-  if (request.preview.want === 'on')
-    return OFF.has(preview.state) &&
+  if (request.preview.want === 'on') {
+    // Asked again after a failure: « Réessayer ».
+    const again =
+      preview.state === 'failed' &&
+      request.preview.at * 1000 > Date.parse(preview.since ?? '')
+    return (OFF.has(preview.state) || again) &&
       Date.now() / 1000 - request.preview.at < ASK_LOST
       ? 'on'
       : ''
+  }
   if (!OFF.has(preview.state) && preview.state !== 'removing') return 'off'
   return ''
 }
@@ -617,20 +622,20 @@ export function wait(preview, request = {}) {
   const asked = request.preview?.want === 'on' ? request.preview.at * 1000 : NaN
   if (askPending(preview, request) === 'on')
     return {
-      word: 'Démarrage demandé',
+      word: 'Démarrage',
       since: asked,
       takes: startTakes(preview),
     }
   const since = Date.parse(preview.since ?? '')
   if (preview.state === 'building')
     return {
-      word: 'Construction, puis démarrage',
+      word: 'Construction',
       since,
       takes: seconds(preview.buildTakes, BUILD_SECONDS) + startTakes(preview),
     }
   if (preview.state !== 'starting') return null
   return {
-    word: 'Démarrage du serveur',
+    word: 'Démarrage',
     // From the tap when it just came, so the time does not start over.
     since: since - asked > 0 && since - asked < 60_000 ? asked : since,
     takes: startTakes(preview),
@@ -644,18 +649,57 @@ export const about = (left) =>
     ? `~${Math.round(left / 60)} min`
     : `~${Math.max(5, Math.ceil(left / 5) * 5)} s`
 
-/** The time left, big, what it waits for, and a bar that fills: panel.js
- * moves them every second from `data-since` and `data-takes`. */
-function waitBar(preview, request, now = Date.now()) {
-  const on = wait(preview, request)
-  if (!on) return ''
+/** What is on its way, in the place of its button: the button itself fills up,
+ * and says the time left. panel.js moves both every second from `data-since`
+ * and `data-takes`. */
+function waitButton(on, now = Date.now()) {
   const known = !Number.isNaN(on.since)
   const gone = known ? Math.max(0, (now - on.since) / 1000) : 0
   const late = gone >= on.takes
-  return `<div class="wait"${known ? ` data-since="${Math.round(on.since)}" data-takes="${on.takes}"` : ''}>
-      <p><b class="wait-left">${late ? 'Bientôt prête' : about(on.takes - gone)}</b><span>${on.word}</span></p>
+  return `<span class="btn wait"${known ? ` data-since="${Math.round(on.since)}" data-takes="${on.takes}"` : ''}>
       <progress max="100" value="${Math.min(96, Math.round((gone / on.takes) * 100))}" aria-label="${on.word}"></progress>
-    </div>`
+      <span>${on.word}</span><b class="wait-left">${late ? 'bientôt' : about(on.takes - gone)}</b>
+    </span>`
+}
+
+// A start from nothing, step by step; the engine names the one it is at.
+const STEPS = [
+  ['build', 'Construction'],
+  ['images', 'Images'],
+  ['data', 'Données'],
+  ['site', 'Site'],
+]
+/** Where a start is: what is done, what it does, what comes. Nothing for a
+ * preview that only wakes up. */
+function stepsLine(preview) {
+  const at = preview.state === 'building' ? 'build' : preview.step
+  const now = STEPS.findIndex(([name]) => name === at)
+  if (now < 0) return ''
+  return `<ol class="steps-line" aria-label="Étapes du démarrage">${STEPS.map(
+    ([, word], i) =>
+      i < now
+        ? `<li class="done">${ico('check')}${word}</li>`
+        : `<li${i === now ? ' class="now" aria-current="step"' : ''}>${word}</li>`,
+  ).join('')}</ol>`
+}
+
+const REASONS = {
+  config: 'Les réglages Docker du projet ne sont pas valables.',
+  refused: 'Refusé par les règles de sécurité des aperçus.',
+  images: "Les images n'ont pas pu être téléchargées.",
+  data: 'La préparation des données de démo a échoué.',
+  start: "Les conteneurs n'ont pas démarré.",
+  health: "Le serveur a démarré, mais le site n'a pas répondu.",
+}
+const RUN_LINK =
+  /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/
+/** Why it failed, in a sentence; for its images, where GitHub says it. */
+function failNote(preview) {
+  if (preview.state === 'build-failed')
+    return `<p class="why">La construction des images a échoué sur GitHub.${RUN_LINK.test(preview.run) ? ` <a class="text-link" ${leave(preview.run)}>Voir l'erreur</a>` : ''}</p>`
+  return preview.state === 'failed' && Object.hasOwn(REASONS, preview.why)
+    ? `<p class="why">${escape(REASONS[preview.why])}</p>`
+    : ''
 }
 
 /** The tag of a preview's state. */
@@ -802,11 +846,23 @@ function serverRow(preview, request, { userAgent, last }) {
   const stop = (name) =>
     askButton(preview, 'preview', 'off', ' second', ico('stop'), name)
   if (ask === 'off') return offButton('Arrêt…')
-  if (ask === 'on') return offButton('Démarrage…')
+  const on = wait(preview, request)
+  if (ask === 'on') return waitButton(on)
   if (preview.state === 'up')
     return `<a class="btn primary open" ${leave(openLink(preview, userAgent))}>Ouvrir le site ${ico('open')}</a>${stop('Arrêter le serveur')}`
   if (FAILURES.has(preview.state))
-    return `<a class="btn" ${leave(fixLink(preview))}>${ico('fix')}Corriger</a>${stop('Arrêter le serveur')}`
+    return (
+      (preview.state === 'failed'
+        ? askButton(
+            preview,
+            'preview',
+            'on',
+            ' start',
+            `${ico('refresh')}Réessayer`,
+          )
+        : '') +
+      `<a class="btn" ${leave(fixLink(preview))}>${ico('fix')}Corriger</a>${stop('Arrêter le serveur')}`
+    )
   if (OFF.has(preview.state))
     return last
       ? `<a class="btn start" href="${cardLink(preview, 'lancer')}">${ico('play')}Démarrer le serveur</a>`
@@ -819,10 +875,10 @@ function serverRow(preview, request, { userAgent, last }) {
         )
   if (preview.state === 'queued')
     return offButton('En attente') + stop("Retirer de l'attente")
-  const word =
-    { building: 'Construction…', 'no-image': "Pas d'images" }[preview.state] ??
-    'Démarrage…'
-  return offButton(word) + stop('Arrêter le serveur')
+  return (
+    (on ? waitButton(on) : offButton("Pas d'images")) +
+    stop('Arrêter le serveur')
+  )
 }
 
 /** The phone app's row, for a project that has one: « Créer l'app Expo », then
@@ -849,7 +905,11 @@ function expoRow(preview, request, canAsk) {
         : '')
     )
   if (app.state === 'building')
-    return offButton(`Création · ~${expoLeft(app)} min`)
+    return waitButton({
+      word: 'Création',
+      since: Date.parse(app.since ?? ''),
+      takes: EXPO_MINUTES * 60,
+    })
   if (!canAsk) return offButton('Jeton GitHub à renouveler')
   return askButton(
     preview,
@@ -915,7 +975,8 @@ function waitingCard(
     ${cardTop(preview, project, removing ? '' : moreLink(preview, open))}
     ${cardText(preview, awaitsOwner(preview))}
     ${decision.outcome ?? ''}
-    ${waitBar(preview, request)}
+    ${stepsLine(preview)}
+    ${failNote(preview)}
     ${removing ? '' : expoNote(preview, request)}
     ${waits ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${waits}</p>` : ''}
     </div>

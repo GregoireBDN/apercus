@@ -90,7 +90,7 @@ Dans une PR, « ## Aperçu » donne son nom à la carte, et « ## À tester » s
 | Journal            | `journalctl -u apercus -n 50` (`ops`)                                                                                  |
 | Lancer maintenant  | `sudo systemctl start apercus` (`ops`)                                                                                 |
 | Retirer un aperçu  | `/srv/apercus/app/bin/apercus remove capi 12`                                                                          |
-| Réessayer un échec | sur le panneau, le carré rouge puis « Démarrer le serveur »                                                                 |
+| Réessayer un échec | sur le panneau, « Réessayer »                                                                                           |
 | Expo Go en échec   | `journalctl -u apercus -u apercus-apply -n 50` (`ops`) : `403` veut dire que le jeton n'a pas « Contents » en écriture |
 | Rien ne démarre    | `journalctl -u apercus -n 50` (`ops`) : « could not read the open pull requests » veut dire que GitHub ne répond pas (souvent le jeton à renouveler, « GitHub refused the token ») |
 | Tout arrêter       | `sudo systemctl disable --now apercus.timer` (`ops`)                                                                   |
