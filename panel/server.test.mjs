@@ -88,6 +88,12 @@ const writeIndex = (
     }),
   )
 await writeIndex()
+const PUSH_KEY = 'B' + 'x'.repeat(86)
+const writePush = (last = null) =>
+  writeFile(
+    join(process.env.PANEL_PUBLIC_DIR, 'push.json'),
+    JSON.stringify({ key: PUSH_KEY, last }),
+  )
 
 const {
   handle,
@@ -1414,4 +1420,76 @@ test('the page says when GitHub is not read, or read slowly', async () => {
   } finally {
     await writeIndex()
   }
+})
+
+test('the bell: known push services only, one file per device, words on demand', async () => {
+  assert.doesNotMatch(await page('/'), /class="bell"/)
+  await writePush()
+  assert.match(await page('/'), new RegExp(`class="bell" data-key="${PUSH_KEY}"`))
+  const ring = (endpoint, what = 'on', origin = ORIGIN) =>
+    fetch(base + '/cloche', {
+      method: 'POST',
+      headers: { origin },
+      body: new URLSearchParams({ do: what, endpoint }),
+    }).then((res) => res.status)
+  const devices = async () =>
+    (await readdir(process.env.PANEL_REQUESTS_DIR)).filter((f) =>
+      f.startsWith('push-'),
+    )
+  const phone = 'https://web.push.apple.com/QAbc_12-x'
+  assert.equal(await ring(phone, 'on', 'https://evil.example'), 403)
+  for (const wrong of [
+    'http://web.push.apple.com/a',
+    'https://evil.example/web.push.apple.com/a',
+    'https://web.push.apple.com.evil.example/a',
+    'https://web.push.apple.com@evil.example/a',
+    'https://web.push.apple.com/a"\nurl = "x',
+    'http://apercus-panel:8080/',
+    '',
+  ])
+    assert.equal(await ring(wrong), 400)
+  assert.deepEqual(await devices(), [])
+  assert.equal(await ring(phone), 204)
+  assert.equal(await ring(phone), 204)
+  assert.equal((await devices()).length, 1)
+  assert.equal(await ring(phone, 'off'), 204)
+  assert.deepEqual(await devices(), [])
+
+  const words = () => fetch(base + '/nouvelle.json').then((res) => res.json())
+  assert.equal((await words()).url, '/')
+  await writePush({ project: 'capi', number: 13, state: 'up', at: 1 })
+  assert.deepEqual(await words(), {
+    title: 'Ton site est prêt',
+    body: 'Title 13',
+    url: '/ouvrir/capi/13',
+    tag: 'capi-pr-13',
+  })
+  await writePush({ project: 'capi', number: 13, state: 'failed', at: 1 })
+  assert.equal((await words()).url, '/app/capi#capi-pr-13')
+  const worker = await fetch(base + '/sw.js')
+  assert.match(worker.headers.get('content-type'), /^text\/javascript/)
+  await rm(join(process.env.PANEL_PUBLIC_DIR, 'push.json'))
+})
+
+test("the site's picture: on its card when there is one", async () => {
+  await mkdir(join(process.env.PANEL_PUBLIC_DIR, 'images'))
+  await writeFile(
+    join(process.env.PANEL_PUBLIC_DIR, 'images', 'capi-pr-13.jpg'),
+    'jpeg',
+  )
+  await writeIndex([
+    preview(12, { image: '"><script>' }),
+    preview(13, { image: '0123abcd' }),
+  ])
+  const html = await page('/')
+  assert.equal((html.match(/class="shot"/g) ?? []).length, 1)
+  assert.match(html, /src="\/images\/capi-pr-13\.jpg\?v=0123abcd"/)
+  const image = await fetch(base + '/images/capi-pr-13.jpg')
+  assert.equal(image.headers.get('content-type'), 'image/jpeg')
+  assert.equal((await fetch(base + '/images/capi-pr-12.jpg')).status, 404)
+  assert.equal(
+    (await fetch(base + '/images/..%2findex.json-pr-1.jpg')).status,
+    404,
+  )
+  await writeIndex()
 })

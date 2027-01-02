@@ -54,7 +54,14 @@
 // panel/compose.yml.
 import { createHash, randomBytes } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
-import { readFile, rename, stat, writeFile } from 'node:fs/promises'
+import {
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { BlockList, isIPv6 } from 'node:net'
 import { join } from 'node:path'
@@ -386,6 +393,7 @@ const ICONS = {
   hourglass:
     '<path d="M7 3h10M7 21h10M8 3c0 5 8 6 8 9s-8 4-8 9M16 3c0 5-8 6-8 9s8 4 8 9"/>',
   play: '<path d="M8 5v14l11-7z"/>',
+  bell: '<path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   refresh:
     '<path d="M20 11a8 8 0 0 0-14.3-4.3L4 9M4 4v5h5M4 13a8 8 0 0 0 14.3 4.3L20 15M20 20v-5h-5"/>',
@@ -891,9 +899,14 @@ function cardText(preview, withSummary = true) {
     withSummary && typeof preview.summary === 'string'
       ? preview.summary.trim().slice(0, 200)
       : ''
-  return `<div class="card-text">
+  // The site's first screen, taken by the engine.
+  const image = /^[0-9a-f]{8}$/.test(preview.image ?? '')
+    ? `<img class="shot" src="/images/${keyOf(preview)}.jpg?v=${preview.image}" alt="" width="56" height="70">`
+    : ''
+  return `<div class="card-text${image ? ' pictured' : ''}">
       <h3 class="title">${escape(preview.title)}</h3>
       ${summary ? `<p class="summary">${escape(summary)}</p>` : ''}
+      ${image}
     </div>`
 }
 
@@ -1545,7 +1558,17 @@ const foldLink = (path, { shown, more, all }) =>
 
 /** One page of the panel: the top bar, the apps, then the list. Its script
  * keeps it up to date; without it, it reloads itself after the next check. */
-function layout({ title, index, refresh, tabs, body, path, query, soon }) {
+function layout({
+  title,
+  index,
+  refresh,
+  tabs,
+  body,
+  path,
+  query,
+  soon,
+  bell,
+}) {
   const next = nextCheck(index)
   const after = Math.min(refresh, refreshAfter(next) ?? Infinity)
   return `<!doctype html>
@@ -1566,6 +1589,7 @@ ${HEAD_ICONS}
     <a class="brand" href="/"><img class="mire" src="${ICON_URL}" alt="" width="28" height="28"><h1 class="wordmark">${escape(APP_NAME)}</h1></a>
     ${LOST}
     <form class="search" role="search" action="${path}">${ico('search')}<input type="search" name="q" value="${escape(query)}" maxlength="60" placeholder="Chercher" aria-label="Chercher un aperçu" autocomplete="off" enterkeyhint="search"></form>
+    ${bell}
     <button class="keys-help" aria-label="Raccourcis clavier" title="Raccourcis clavier" hidden>?</button>
   </header>
   ${tabs}
@@ -1667,6 +1691,7 @@ export async function renderList(name, url, userAgent = '') {
     path,
     query,
     soon: soonBar(every),
+    bell: bellButton(await readPush()),
     body:
       (query && (groups || empty(`Rien pour « ${query} »`, 'Cherche un mot du titre, ou un numéro.'))) ||
       (groups &&
@@ -1720,6 +1745,94 @@ const MANIFEST = JSON.stringify({
   theme_color: '#ece9e0',
   icons: [{ src: ICON_URL, sizes: '180x180', type: 'image/png' }],
 })
+
+// ---- « Te prévenir »: a notification when a preview is ready or failed ----
+//
+// The engine holds the key and sends (lib/push.py), without any content; the
+// device then asks /nouvelle.json for the words. Here: the key's public half
+// on the bell, and one file per device, requests/push-<hash>.json.
+
+// The browsers' own push services only (lib/push.py checks it again).
+const PUSH_ENDPOINT =
+  /^https:\/\/(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9-]{1,40}\.push\.apple\.com|[a-z0-9-]{1,40}\.notify\.windows\.com)\/[A-Za-z0-9_\-./:=%?&~+]{1,900}$/
+const MAX_DEVICES = 20
+const deviceFile = (endpoint) =>
+  `push-${createHash('sha256').update(endpoint).digest('hex').slice(0, 24)}.json`
+
+/** The key's public half, and the last start that ended. */
+async function readPush() {
+  try {
+    const push = JSON.parse(
+      await readFile(join(PUBLIC_DIR, 'push.json'), 'utf8'),
+    )
+    return /^[A-Za-z0-9_-]{87}$/.test(push.key) ? push : null
+  } catch {
+    return null
+  }
+}
+
+// Shown by panel.js, where the browser can be told.
+const bellButton = (push) =>
+  push
+    ? `<button class="bell" data-key="${push.key}" aria-pressed="false" aria-label="Me prévenir quand un site est prêt" title="Me prévenir quand un site est prêt" hidden>${ico('bell')}</button>`
+    : ''
+
+/** What the notification says. */
+async function news() {
+  const last = (await readPush())?.last
+  const preview =
+    last &&
+    findPreview(await readIndex(), String(last.project), String(last.number))
+  if (!preview || !['up', 'failed'].includes(last.state))
+    return { title: APP_NAME, body: 'Un aperçu a changé.', url: '/', tag: 'x' }
+  const ready = last.state === 'up'
+  return {
+    title: ready ? 'Ton site est prêt' : 'Le démarrage a échoué',
+    body: String(preview.title).slice(0, 120),
+    url: ready ? `/ouvrir/${pathOf(preview)}` : cardLink(preview),
+    tag: keyOf(preview),
+  }
+}
+
+/** A device to tell, or no longer. Null when its address is not one. */
+async function setDevice(form) {
+  const endpoint = form.get('endpoint') ?? ''
+  if (!PUSH_ENDPOINT.test(endpoint)) return 400
+  const file = join(REQUESTS_DIR, deviceFile(endpoint))
+  if (form.get('do') === 'off') {
+    await rm(file, { force: true })
+    return 204
+  }
+  const devices = (await readdir(REQUESTS_DIR)).filter((name) =>
+    /^push-[0-9a-f]{24}\.json$/.test(name),
+  )
+  // Said again at each visit: written once.
+  if (devices.includes(deviceFile(endpoint))) return 204
+  if (devices.length >= MAX_DEVICES) return 409
+  await writeFile(`${file}.tmp`, JSON.stringify({ endpoint }), { mode: 0o640 })
+  await rename(`${file}.tmp`, file)
+  return 204
+}
+
+// The service worker: notifications only, it keeps no page.
+const WORKER = `addEventListener('install', () => skipWaiting())
+addEventListener('activate', (event) => event.waitUntil(clients.claim()))
+addEventListener('push', (event) => {
+  event.waitUntil(
+    fetch('/nouvelle.json')
+      .then((res) => res.json())
+      // Away from the tailnet: the phone still asks for a notification.
+      .catch(() => ({ title: '${APP_NAME}', body: 'Un aperçu a changé.', url: '/', tag: 'x' }))
+      .then(({ title, body, url, tag }) =>
+        registration.showNotification(title, { body, tag, renotify: true, icon: '${ICON_URL}', data: url }),
+      ),
+  )
+})
+addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  event.waitUntil(clients.openWindow(event.notification.data || '/'))
+})
+`
 
 // /events: a stream (server-sent events) that says « change » when the index
 // or a request file changed, so every open page updates at once. The files
@@ -1853,6 +1966,33 @@ export async function handle(req, res) {
     }
     if (req.method === 'GET' && url.pathname === '/manifest.webmanifest') {
       return send(res, 200, MANIFEST, 'application/manifest+json')
+    }
+    const shot = /^\/images\/([a-z][a-z0-9]{0,19}-pr-[1-9][0-9]{0,5}\.jpg)$/.exec(
+      url.pathname,
+    )
+    if (req.method === 'GET' && shot) {
+      const file = await readFile(join(PUBLIC_DIR, 'images', shot[1])).catch(
+        () => null,
+      )
+      return file
+        ? send(res, 200, file, 'image/jpeg', {
+            'Cache-Control': 'private, max-age=86400',
+          })
+        : send(res, 404, 'Not found', 'text/plain')
+    }
+    if (req.method === 'GET' && url.pathname === '/sw.js') {
+      return send(res, 200, WORKER, 'text/javascript; charset=utf-8')
+    }
+    if (req.method === 'GET' && url.pathname === '/nouvelle.json') {
+      return send(res, 200, JSON.stringify(await news()), 'application/json')
+    }
+    if (req.method === 'POST' && url.pathname === '/cloche') {
+      if (req.headers.origin !== ORIGIN)
+        return send(res, 403, 'Forbidden', 'text/plain')
+      const form = await readForm(req)
+      if (!form) return send(res, 413, 'Payload Too Large', 'text/plain')
+      const status = await setDevice(form)
+      return send(res, status, '', 'text/plain')
     }
     const tester = /^\/tester\/([^/]+)\/([^/]+)$/.exec(url.pathname)
     if (req.method === 'GET' && tester) {

@@ -74,6 +74,12 @@ def read(path):
             return f.read()
     except OSError:
         return ""
+def hash_of(folder, name):
+    try:
+        with open(os.path.join(os.environ["PUBLIC_DIR"], folder, name), "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()[:8]
+    except OSError:
+        return ""
 def env(text, key):
     values = re.findall(r"^" + key + r"=(.*)$", text, re.M)
     return values[-1] if values else ""
@@ -221,6 +227,8 @@ for p in previews:
     # `on` or `off`: what the owner asked; `auto`: it starts by itself.
     p["want"] = info.get("want") if info.get("want") in ("on", "off", "auto") else ""
     p["expo"] = expo_of(str(p["number"]), str(info.get("sha") or ""), p["url"])
+    # The picture of its site, if one was taken; its hash goes in its address.
+    p["image"] = hash_of("images", "%s-pr-%d.jpg" % (project, p["number"])) if p["version"] else ""
     p["draft"] = info.get("draft") is True
     p["updated"] = info.get("updated") if isinstance(info.get("updated"), int) else 0
 # Those with a preview first, then those that wait, then the rest.
@@ -228,13 +236,7 @@ waiting = ("queued",) + WAITS
 previews.sort(key=lambda p: ((p["state"] in ("asleep", "idle")) * 2 + (p["state"] in waiting), not p["visual"], -p["number"]))
 # Its hash goes in the logo's address: browsers keep an image, a new one shows
 # at once.
-logo_hash = ""
-if os.environ["LOGO"]:
-    try:
-        with open(os.path.join(os.environ["PUBLIC_DIR"], "logos", os.environ["LOGO"]), "rb") as f:
-            logo_hash = hashlib.sha256(f.read()).hexdigest()[:8]
-    except OSError:
-        pass
+logo_hash = hash_of("logos", os.environ["LOGO"]) if os.environ["LOGO"] else ""
 part = {"name": project, "label": project_label, "logo": os.environ["LOGO"], "logoHash": logo_hash, "looks": looks, "previews": previews}
 tmp = os.path.join(root, ".index.json.%d.tmp" % os.getpid())
 with open(tmp, "w") as f:
