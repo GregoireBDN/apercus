@@ -650,7 +650,72 @@ a.meta {
     opacity: 0.35;
   }
 }
-/* Construction : six cases, une par minute écoulée. */
+/* Ce qui reste à attendre : le temps en grand, ce qu'on attend, et une barre
+   qui se remplit (panel.js la fait avancer chaque seconde). */
+.wait {
+  display: grid;
+  gap: var(--space-2);
+}
+.wait p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+  color: var(--muted);
+}
+.wait-left {
+  color: var(--ink);
+  font: 650 24px/28px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.wait progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--fill);
+}
+.wait progress::-webkit-progress-bar {
+  background: var(--fill);
+}
+.wait progress::-webkit-progress-value {
+  background: var(--signal-cyan);
+  transition: inline-size 1s linear;
+}
+.wait progress::-moz-progress-bar {
+  background: var(--signal-cyan);
+}
+.btn-time {
+  color: var(--muted);
+  font: 500 13px/16px var(--font-mono);
+}
+/* Une carte dont l'état vient de changer : son contour s'allume, puis
+   s'éteint. */
+.card.changed {
+  animation: changed 1.6s ease-out;
+}
+.card.changed:has(.s-ready, .s-review) {
+  --flash: var(--signal-green);
+}
+.card.changed:has(.s-bad) {
+  --flash: var(--signal-red);
+}
+.card.changed:has(.s-off) {
+  --flash: var(--signal-grey);
+}
+@keyframes changed {
+  0%,
+  40% {
+    outline: 3px solid var(--flash, var(--signal-cyan));
+  }
+  100% {
+    outline: 3px solid transparent;
+  }
+}
+/* Les places : une case chacune. */
 .meter {
   display: flex;
   gap: 3px;
@@ -659,9 +724,6 @@ a.meta {
   flex: 1;
   height: 6px;
   background: var(--fill);
-}
-.meter i.on {
-  background: var(--signal-cyan);
 }
 
 /* ---- Les boutons ------------------------------------------------------ */
@@ -1027,6 +1089,9 @@ code {
   .work span,
   .loading::after {
     animation: none;
+  }
+  .wait progress::-webkit-progress-value {
+    transition: none;
   }
   .work span,
   .loading::after {

@@ -534,13 +534,15 @@ export function looksOf(project) {
 
 // Each state's tag at the top of its card: a chip in one of the test card's
 // colours (yellow = the owner's turn, green = ready, cyan = on its way, red =
-// failed, grey = going), its icon, and always its word. Images take about 6
-// minutes.
-const BUILD_MINUTES = 6
+// failed, grey = going), its icon, and always its word. The time left is in
+// its own block (`waitBar`); until the engine timed some, images take about 6
+// minutes and a start about one.
+const BUILD_SECONDS = 360
+const START_SECONDS = 60
 const STATES = {
   building: ['wait', 'hourglass', 'Construction'],
   'build-failed': ['bad', 'cross', 'Échec des images'],
-  starting: ['wait', 'play', 'Démarrage · ~1 min'],
+  starting: ['wait', 'play', 'Démarrage'],
   up: ['ready', 'check', 'Prête'],
   failed: ['bad', 'cross', 'Échec'],
   removing: ['gone', 'trash', 'Suppression'],
@@ -604,17 +606,60 @@ const awaitsOwner = (preview) =>
   preview.review === true &&
   (OFF.has(preview.state) || ['up', 'starting'].includes(preview.state))
 
-/** Minutes left while images build, at least one. */
-function buildLeft(preview, now = Date.now()) {
+const seconds = (value, otherwise) =>
+  Number.isInteger(value) && value > 0 && value < 7200 ? value : otherwise
+/** How long a start takes, in seconds: as the last ones did. */
+const startTakes = (preview) => seconds(preview.takes, START_SECONDS)
+
+/** What is on its way until « Ouvrir le site »: in words, since when and for
+ * how many seconds. Null when nothing is. */
+export function wait(preview, request = {}) {
+  const asked = request.preview?.want === 'on' ? request.preview.at * 1000 : NaN
+  if (askPending(preview, request) === 'on')
+    return {
+      word: 'Démarrage demandé',
+      since: asked,
+      takes: startTakes(preview),
+    }
   const since = Date.parse(preview.since ?? '')
-  return Number.isNaN(since)
-    ? BUILD_MINUTES
-    : Math.max(1, BUILD_MINUTES - Math.floor((now - since) / 60000))
+  if (preview.state === 'building')
+    return {
+      word: 'Construction, puis démarrage',
+      since,
+      takes: seconds(preview.buildTakes, BUILD_SECONDS) + startTakes(preview),
+    }
+  if (preview.state !== 'starting') return null
+  return {
+    word: 'Démarrage du serveur',
+    // From the tap when it just came, so the time does not start over.
+    since: since - asked > 0 && since - asked < 60_000 ? asked : since,
+    takes: startTakes(preview),
+  }
 }
 
-/** The tag of a preview's state; it says the minutes left while images
- * build. */
-export function stateTag(preview, now = Date.now()) {
+/** Seconds as the panel says them: « ~40 s », « ~4 min ». The same words as
+ * `about` in panel.js, which counts down every second. */
+export const about = (left) =>
+  left > 90
+    ? `~${Math.round(left / 60)} min`
+    : `~${Math.max(5, Math.ceil(left / 5) * 5)} s`
+
+/** The time left, big, what it waits for, and a bar that fills: panel.js
+ * moves them every second from `data-since` and `data-takes`. */
+function waitBar(preview, request, now = Date.now()) {
+  const on = wait(preview, request)
+  if (!on) return ''
+  const known = !Number.isNaN(on.since)
+  const gone = known ? Math.max(0, (now - on.since) / 1000) : 0
+  const late = gone >= on.takes
+  return `<div class="wait"${known ? ` data-since="${Math.round(on.since)}" data-takes="${on.takes}"` : ''}>
+      <p><b class="wait-left">${late ? 'Bientôt prête' : about(on.takes - gone)}</b><span>${on.word}</span></p>
+      <progress max="100" value="${Math.min(96, Math.round((gone / on.takes) * 100))}" aria-label="${on.word}"></progress>
+    </div>`
+}
+
+/** The tag of a preview's state. */
+export function stateTag(preview) {
   if (preview.state === 'up') {
     const word = awaitsOwner(preview) ? 'À valider' : 'Prête'
     if (preview.updating) return tag('wait', 'refresh', `${word} · mise à jour`)
@@ -625,20 +670,9 @@ export function stateTag(preview, now = Date.now()) {
   if (OFF.has(preview.state) && awaitsOwner(preview))
     return tag('review', 'you', 'À valider · éteint')
   const [tone, icon, text] = STATES[preview.state] ?? STATES.starting
-  return preview.state === 'building'
-    ? tag(tone, icon, `${text} · ~${buildLeft(preview, now)} min`)
-    : tag(tone, icon, text)
+  return tag(tone, icon, text)
 }
 const tag = chip
-
-/** While images build: six cells, one lit per minute gone. */
-function meter(preview, now = Date.now()) {
-  const gone = BUILD_MINUTES - buildLeft(preview, now)
-  const cells = Array.from({ length: BUILD_MINUTES }, (_, i) =>
-    i < gone ? '<i class="on"></i>' : '<i></i>',
-  ).join('')
-  return `<div class="meter" role="img" aria-label="${gone} minute${gone > 1 ? 's' : ''} sur ${BUILD_MINUTES}">${cells}</div>`
-}
 
 /** Whether the page should refresh by itself: something is on its way. */
 export const inTransition = (preview) =>
@@ -710,6 +744,12 @@ export function outLink(href, userAgent = '') {
     : href
 }
 
+/** The address of a link that leaves the panel, in a new tab: the panel stays
+ * where it was. Only the web's: `x-safari-https://` and `exp://` open an app,
+ * and would leave an empty tab behind. */
+const leave = (href) =>
+  `href="${escape(href)}"${/^https?:\/\//.test(href) ? ' target="_blank" rel="noopener"' : ''}`
+
 /** « Ouvrir » on a preview that runs: through the panel, which notes the time
  * (it stays awake from there), then to the preview, or to one of its test
  * steps (`step`, from 1). */
@@ -728,7 +768,7 @@ function cardTop(preview, project, more = '') {
     : ''
   return `<header class="card-top">
       ${stateTag(preview)}
-      <a class="meta" href="${escape(preview.pullUrl)}">${project ? logo(project) : ''}#${preview.number}${sha}</a>${more}
+      <a class="meta" ${leave(preview.pullUrl)}>${project ? logo(project) : ''}#${preview.number}${sha}</a>${more}
     </header>`
 }
 
@@ -764,9 +804,9 @@ function serverRow(preview, request, { userAgent, last }) {
   if (ask === 'off') return offButton('Arrêt…')
   if (ask === 'on') return offButton('Démarrage…')
   if (preview.state === 'up')
-    return `<a class="btn primary open" href="${escape(openLink(preview, userAgent))}">Ouvrir le site ${ico('open')}</a>${stop('Arrêter le serveur')}`
+    return `<a class="btn primary open" ${leave(openLink(preview, userAgent))}>Ouvrir le site ${ico('open')}</a>${stop('Arrêter le serveur')}`
   if (FAILURES.has(preview.state))
-    return `<a class="btn" href="${escape(fixLink(preview))}">${ico('fix')}Corriger</a>${stop('Arrêter le serveur')}`
+    return `<a class="btn" ${leave(fixLink(preview))}>${ico('fix')}Corriger</a>${stop('Arrêter le serveur')}`
   if (OFF.has(preview.state))
     return last
       ? `<a class="btn start" href="${cardLink(preview, 'lancer')}">${ico('play')}Démarrer le serveur</a>`
@@ -775,7 +815,7 @@ function serverRow(preview, request, { userAgent, last }) {
           'preview',
           'on',
           ' start',
-          `${ico('play')}Démarrer le serveur`,
+          `${ico('play')}Démarrer le serveur${seconds(preview.takes, 0) ? ` <span class="btn-time">${about(preview.takes)}</span>` : ''}`,
         )
   if (preview.state === 'queued')
     return offButton('En attente') + stop("Retirer de l'attente")
@@ -868,17 +908,14 @@ function waitingCard(
       canAsk: mergeEnabled,
       slot: decision.slot,
     })
-  const waits = {
-    on: 'Démarrage demandé…',
-    off: 'Arrêt demandé…',
-  }[ask]
+  const waits = ask === 'off' ? 'Arrêt demandé…' : ''
   return `
   <article class="card${preview.state === 'removing' ? ' gone' : ''}${without ? ' without' : ''}${open ? ' open' : ''}" id="${keyOf(preview)}">
     <div class="card-main">
     ${cardTop(preview, project, removing ? '' : moreLink(preview, open))}
     ${cardText(preview, awaitsOwner(preview))}
     ${decision.outcome ?? ''}
-    ${preview.state === 'building' ? meter(preview) : ''}
+    ${waitBar(preview, request)}
     ${removing ? '' : expoNote(preview, request)}
     ${waits ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${waits}</p>` : ''}
     </div>
@@ -887,7 +924,7 @@ function waitingCard(
       open
         ? `<section class="settings" aria-label="Actions et réglages">
       ${expoTiles(preview, request, mergeEnabled)}
-      ${linkTile('Voir sur GitHub', 'open', escape(preview.pullUrl))}
+      ${linkTile('Voir sur GitHub', 'open', preview.pullUrl)}
     </section>`
         : ''
     }
@@ -953,10 +990,10 @@ const tile = (name, control, { form = '', cls = '' } = {}) => {
  * button's, which holds its icon alone. `more` is a detail in grey. */
 const named = (name, more) =>
   more ? `${name} <span class="tile-why">${more}</span>` : name
-const linkTile = (name, icon, href, { more, cls, out } = {}) =>
+const linkTile = (name, icon, href, { more, cls } = {}) =>
   tile(
     named(name, more),
-    `<a class="btn small only" href="${href}"${out ? ' target="_blank" rel="noreferrer"' : ''} aria-label="${name}">${ico(icon)}</a>`,
+    `<a class="btn small only" ${leave(href)} aria-label="${name}">${ico(icon)}</a>`,
     { cls },
   )
 const askTile = (preview, field, value, name, icon, more) =>
@@ -1098,7 +1135,7 @@ function card(
             confirmReset,
             actions: [
               testTile(preview),
-              linkTile('Corriger', 'fix', escape(fixLink(preview))),
+              linkTile('Corriger', 'fix', fixLink(preview)),
             ].join(''),
             expo: expoTiles(preview, request, mergeEnabled),
           })
@@ -1121,7 +1158,7 @@ export async function renderTestPage(project, n, userAgent = '') {
         <p class="step-do">${escape(step.action)}</p>
         ${step.expect ? `<p class="step-see">${ico('check')}<span>${escape(step.expect)}</span></p>` : ''}
       </div>
-      ${step.path ? `<a class="step-go" href="${escape(openLink(preview, userAgent, i + 1))}" aria-label="Ouvrir ${escape(step.path)} sur l'aperçu">${ico('open')}</a>` : ''}
+      ${step.path ? `<a class="step-go" ${leave(openLink(preview, userAgent, i + 1))} aria-label="Ouvrir ${escape(step.path)} sur l'aperçu">${ico('open')}</a>` : ''}
     </li>`,
   )
   const canMerge =
@@ -1146,7 +1183,7 @@ ${HEAD_ICONS}
   <header class="top">
     <a class="back" href="${cardLink(preview)}" aria-label="Retour">${ico('back')}</a>
     <h1 class="wordmark">Tester</h1>
-    <a class="meta" href="${escape(preview.pullUrl)}">${owner ? logo(owner) : ''}#${preview.number}</a>
+    <a class="meta" ${leave(preview.pullUrl)}>${owner ? logo(owner) : ''}#${preview.number}</a>
   </header>
   <main class="list">
     <p class="summary">${escape(preview.title)}</p>
@@ -1159,7 +1196,7 @@ ${HEAD_ICONS}
           )
     }
     <div class="dock"><div class="row ${canMerge ? 'lead' : 'one'}">
-      <a class="btn primary" href="${escape(openLink(preview, userAgent))}">Ouvrir l'aperçu ${ico('open')}</a>
+      <a class="btn primary" ${leave(openLink(preview, userAgent))}>Ouvrir l'aperçu ${ico('open')}</a>
       ${canMerge ? `<a class="btn merge" href="${cardLink(preview, 'merge')}">${ico('merge')}Fusionner</a>` : ''}
     </div>${app?.url && !['cutting', 'cut'].includes(app.state) ? `<a class="btn dock-expo expo-open" href="${escape(app.url)}">${ico('phone')}Ouvrir dans Expo</a>` : ''}</div>
   </main>
@@ -1643,6 +1680,12 @@ export async function handle(req, res) {
       if (type !== 'application/x-www-form-urlencoded') {
         return send(res, 415, 'Unsupported Media Type', 'text/plain')
       }
+      // Asked from « Tout » (panel.js says so): back to « Tout », not to the
+      // app's own page, where the owner would have to look for the card.
+      const back = (link) =>
+        req.headers['x-panel-page'] === '/'
+          ? link.replace(/^\/app\/[^?#]+/, '/')
+          : link
       const index = await readIndex()
       const preview = findPreview(index, match[1], match[2])
       if (!preview) return send(res, 404, 'Not found', 'text/plain')
@@ -1660,7 +1703,7 @@ export async function handle(req, res) {
         form.get('merge') !== preview.sha
       ) {
         return send(res, 303, '', 'text/plain', {
-          Location: cardLink(preview),
+          Location: back(cardLink(preview)),
         })
       }
       const next = nextRequest(await readRequest(preview), form, {
@@ -1673,7 +1716,7 @@ export async function handle(req, res) {
       // A setting changed: back to the card with its settings still open.
       const setting = form.has('look') || form.has('autoSignIn')
       return send(res, 303, '', 'text/plain', {
-        Location: cardLink(preview, setting ? 'reglages' : ''),
+        Location: back(cardLink(preview, setting ? 'reglages' : '')),
       })
     }
     return send(res, 404, 'Not found', 'text/plain')
