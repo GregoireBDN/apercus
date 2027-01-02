@@ -362,6 +362,97 @@ ul {
   min-width: 0;
   overflow: hidden;
 }
+/* Une carte poussée du doigt : ce qu'elle cache dit ce qui va se passer. */
+.card[id] {
+  position: relative;
+  touch-action: pan-y;
+  scroll-margin: var(--space-4);
+}
+.card.swiping > * {
+  position: relative;
+  translate: var(--dx, 0);
+}
+.card.swiping > .card-main {
+  background: var(--surface);
+}
+.card.without.swiping > .card-main,
+.card.without.swiping > .card-bar {
+  background: var(--ground);
+}
+.card.swiping.back > * {
+  transition: translate 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+.card.swipe-on::before,
+.card.swipe-off::before {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-4);
+  background: var(--fill);
+  color: var(--muted);
+  font: 650 16px/20px var(--font-sans);
+}
+.card.swipe-on::before {
+  content: 'Démarrer';
+}
+.card.swipe-off::before {
+  content: 'Arrêter';
+  justify-content: flex-end;
+}
+.card.swipe-on.armed::before {
+  background: var(--signal-green);
+  color: var(--on-signal);
+}
+.card.swipe-off.armed::before {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+/* Les raccourcis, pour un ordinateur. */
+.keys-help {
+  display: none;
+}
+@media (hover: hover) and (min-width: 880px) {
+  .keys-help:not([hidden]) {
+    display: grid;
+    place-items: center;
+    width: var(--tap);
+    height: var(--tap);
+    border-radius: var(--radius-md);
+    background: var(--fill);
+    font: 500 16px/20px var(--font-mono);
+  }
+}
+.keys {
+  width: min(360px, calc(100vw - 32px));
+  padding: var(--space-5);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+}
+.keys[open] {
+  display: grid;
+  gap: var(--space-4);
+}
+.keys::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+.keys li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 36px;
+}
+kbd {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  font: 500 14px/16px var(--font-mono);
+}
 .card-main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -578,7 +669,7 @@ ul {
   background: var(--on-ink);
   color: var(--ink);
 }
-.toast::after {
+.toast.undo::after {
   content: '';
   position: absolute;
   left: 0;
@@ -588,6 +679,54 @@ ul {
   background: var(--signal-red);
   transform-origin: left;
   animation: drain 5s linear forwards;
+}
+.toast.good {
+  background: var(--signal-green);
+  color: var(--on-signal);
+}
+/* Ce qui est en route, quand sa carte n'est pas à l'écran. */
+.soons {
+  display: grid;
+  gap: var(--space-2);
+}
+.soon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+  animation: rise 0.24s cubic-bezier(0.2, 0, 0, 1);
+}
+.soon > span {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.soon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+/* Sur un téléphone, une seule : la place manque. */
+@media (max-width: 879px) {
+  .soon:not([hidden]) ~ .soon {
+    display: none;
+  }
+}
+/* La dernière carte reste au-dessus de ce qui flotte. */
+.shell:has(.soon) .list {
+  padding-bottom: 72px;
 }
 @keyframes rise {
   from {
@@ -690,6 +829,9 @@ ul {
   content: '';
   position: absolute;
   inset: -4px 0;
+}
+.card .btn.second .ico {
+  flex: none;
 }
 .card.without .card-top .btn.plus {
   background: var(--fill);
@@ -1152,6 +1294,58 @@ code {
   color: var(--on-ink);
   font: 500 15px/20px var(--font-mono);
 }
+/* Le numéro se touche : testé, il devient une coche verte. */
+.step-tick {
+  position: relative;
+  flex: none;
+  display: block;
+  cursor: pointer;
+}
+.step-tick::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+.step-tick input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.step-tick .ico {
+  display: none;
+  position: absolute;
+  inset: 4px;
+  width: 20px;
+  height: 20px;
+  color: var(--on-signal);
+  pointer-events: none;
+}
+.step-tick input:checked + .step-num {
+  background: var(--signal-green);
+  color: transparent;
+}
+.step-tick input:checked ~ .ico {
+  display: block;
+}
+.step-tick input:focus-visible + .step-num {
+  outline: 3px solid var(--link);
+  outline-offset: 2px;
+}
+.step:has(input:checked) .step-body {
+  opacity: 0.55;
+}
+.ticked {
+  margin-left: auto;
+  color: var(--muted);
+  font: 600 14px/20px var(--font-sans);
+}
+.ticked:not([hidden]) + .meta {
+  margin-left: 0;
+}
 .step-body {
   flex: 1;
   min-width: 0;
@@ -1277,6 +1471,7 @@ code {
   .skel i,
   .steps-line li.now::before,
   .toast,
+  .soon,
   .work span,
   .loading::after {
     animation: none;

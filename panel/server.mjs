@@ -940,7 +940,8 @@ function serverRow(preview, request, { userAgent, last }) {
           'on',
           ' start',
           `${ico('play')}Démarrer le serveur${seconds(preview.takes, 0) ? ` <span class="btn-time">${about(preview.takes)}</span>` : ''}`,
-        )
+        ) +
+          `<a class="btn second" ${leave(outLink(`${ORIGIN}/lancer/${pathOf(preview)}`, userAgent))} aria-label="Démarrer, puis ouvrir le site" title="Démarrer, puis ouvrir le site">${ico('open')}</a>`
   if (preview.state === 'queued')
     return offButton('En attente') + stop("Retirer de l'attente")
   return (
@@ -1007,7 +1008,7 @@ function waitingCard(
   preview,
   project,
   request,
-  { confirmStart, confirmMerge, last, openSettings, mergeEnabled },
+  { confirmStart, confirmMerge, last, openSettings, mergeEnabled, userAgent },
 ) {
   const failed = FAILURES.has(preview.state)
   const off = OFF.has(preview.state)
@@ -1032,13 +1033,14 @@ function waitingCard(
     </form>`
   } else if (!removing)
     bar = cardBar(preview, request, {
+      userAgent,
       last,
       canAsk: mergeEnabled,
       slot: decision.slot,
     })
   const waits = ask === 'off' ? 'Arrêt demandé…' : ''
   return `
-  <article class="card${preview.state === 'removing' ? ' gone' : ''}${without ? ' without' : ''}${open ? ' open' : ''}" id="${keyOf(preview)}">
+  <article class="card${preview.state === 'removing' ? ' gone' : ''}${without ? ' without' : ''}${open ? ' open' : ''}" id="${keyOf(preview)}" data-state="${escape(preview.state)}" tabindex="-1">
     <div class="card-main">
     ${cardTop(preview, project, removing ? '' : moreLink(preview, open), request.pin === true)}
     ${cardText(preview, awaitsOwner(preview))}
@@ -1234,6 +1236,7 @@ function card(
       last,
       openSettings,
       mergeEnabled,
+      userAgent,
     })
   const stopping = askPending(preview, request) === 'off'
   // A look asked before that is no longer offered: the running one.
@@ -1246,7 +1249,7 @@ function card(
   const open = openSettings || confirmReset
   const decision = review(preview, request, { confirmMerge, mergeEnabled })
   return `
-  <article class="card${open ? ' open' : ''}" id="${keyOf(preview)}">
+  <article class="card${open ? ' open' : ''}" id="${keyOf(preview)}" data-state="${escape(preview.state)}" tabindex="-1">
     <div class="card-main">
     ${cardTop(preview, project, moreLink(preview, open), request.pin === true)}
     ${cardText(preview)}
@@ -1283,6 +1286,67 @@ function card(
   </article>`
 }
 
+/** /attendre/<project>/<n>: the tab of « Démarrer, puis ouvrir ». It says what
+ * is left, and becomes the site when it answers (`data-go`, followed by
+ * panel.js; a button without it). */
+export async function renderWaitPage(project, n, userAgent = '') {
+  const index = await readIndex()
+  const preview = findPreview(index, project, n)
+  if (!preview) return null
+  const request = await readRequest(preview)
+  const ready = preview.state === 'up' && !askPending(preview, request)
+  return `<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<noscript><meta http-equiv="refresh" content="5"></noscript>
+<title>${escape(preview.title)}</title>
+${HEAD_ICONS}
+<link rel="stylesheet" href="/panel.css">
+<script src="/panel.js" defer></script>
+</head>
+<body>
+<div class="shell page waiting">
+  <header class="top">
+    <a class="back" href="${cardLink(preview)}" aria-label="Retour">${ico('back')}</a>
+    <h1 class="wordmark">${ready ? 'Ça y est' : 'Ça arrive'}</h1>
+    ${LOST}
+  </header>
+  <main class="list">
+    <article class="card" id="${keyOf(preview)}" data-state="${escape(preview.state)}"${ready ? ` data-go="/ouvrir/${pathOf(preview)}"` : ''}>
+      <div class="card-main">
+        ${cardText(preview)}
+        ${stepsLine(preview)}
+        ${failNote(preview)}
+      </div>
+      <div class="card-bar"><div class="bar-row">${serverRow(preview, request, { userAgent, last: null })}</div></div>
+    </article>
+    <p class="summary">Cette page devient le site dès qu'il répond.</p>
+  </main>
+  <div class="floor"></div>
+</div>
+</body>
+</html>`
+}
+
+/** What is on its way, at the bottom of every list: panel.js hides the one
+ * whose card is on the screen, and a touch leads to its card. */
+function soonBar(rows) {
+  const coming = rows
+    .map(({ preview, request }) => ({ preview, on: wait(preview, request) }))
+    .filter(({ on }) => on)
+  return `<div class="soons">${coming
+    .slice(0, 3)
+    .map(({ preview, on }) => {
+      const known = !Number.isNaN(on.since)
+      const gone = known ? Math.max(0, (Date.now() - on.since) / 1000) : 0
+      return `<a class="soon wait" href="${cardLink(preview)}" data-card="${keyOf(preview)}"${known ? ` data-since="${Math.round(on.since)}" data-takes="${on.takes}"` : ''}><progress max="100" value="${Math.min(96, Math.round((gone / on.takes) * 100))}" aria-label="${on.word}"></progress><span>${escape(preview.title)}</span><b class="wait-left">${gone >= on.takes ? 'bientôt' : about(on.takes - gone)}</b></a>`
+    })
+    .join('')}</div>`
+}
+
 /** /tester/<project>/<n>: the steps of one preview, big and numbered, for the phone. */
 export async function renderTestPage(project, n, userAgent = '') {
   const index = await readIndex()
@@ -1292,7 +1356,7 @@ export async function renderTestPage(project, n, userAgent = '') {
   const items = list.map(
     (step, i) => `
     <li class="step">
-      <span class="step-num">${i + 1}</span>
+      <label class="step-tick"><input type="checkbox" data-step="${i}" aria-label="Étape ${i + 1} testée"><span class="step-num">${i + 1}</span>${ico('check')}</label>
       <div class="step-body">
         <p class="step-do">${escape(step.action)}</p>
         ${step.expect ? `<p class="step-see">${ico('check')}<span>${escape(step.expect)}</span></p>` : ''}
@@ -1316,12 +1380,14 @@ export async function renderTestPage(project, n, userAgent = '') {
 <title>Tester ${escape(preview.label)} · Aperçus</title>
 ${HEAD_ICONS}
 <link rel="stylesheet" href="/panel.css">
+<script src="/panel.js" defer></script>
 </head>
 <body>
 <div class="shell page">
   <header class="top">
     <a class="back" href="${cardLink(preview)}" aria-label="Retour">${ico('back')}</a>
     <h1 class="wordmark">Tester</h1>
+    <span class="ticked" data-ticks="${keyOf(preview)}:${escape(preview.version)}" role="status" hidden></span>
     <a class="meta" ${leave(preview.pullUrl)}>${owner ? logo(owner) : ''}#${preview.number}</a>
   </header>
   <main class="list">
@@ -1479,7 +1545,7 @@ const foldLink = (path, { shown, more, all }) =>
 
 /** One page of the panel: the top bar, the apps, then the list. Its script
  * keeps it up to date; without it, it reloads itself after the next check. */
-function layout({ title, index, refresh, tabs, body, path, query }) {
+function layout({ title, index, refresh, tabs, body, path, query, soon }) {
   const next = nextCheck(index)
   const after = Math.min(refresh, refreshAfter(next) ?? Infinity)
   return `<!doctype html>
@@ -1500,6 +1566,7 @@ ${HEAD_ICONS}
     <a class="brand" href="/"><img class="mire" src="${ICON_URL}" alt="" width="28" height="28"><h1 class="wordmark">${escape(APP_NAME)}</h1></a>
     ${LOST}
     <form class="search" role="search" action="${path}">${ico('search')}<input type="search" name="q" value="${escape(query)}" maxlength="60" placeholder="Chercher" aria-label="Chercher un aperçu" autocomplete="off" enterkeyhint="search"></form>
+    <button class="keys-help" aria-label="Raccourcis clavier" title="Raccourcis clavier" hidden>?</button>
   </header>
   ${tabs}
   <main class="list">
@@ -1508,7 +1575,7 @@ ${HEAD_ICONS}
     ${githubNotice(index.github)}
     ${body}
   </main>
-  <div class="floor"></div>
+  <div class="floor">${soon}</div>
 </div>
 </body>
 </html>`
@@ -1528,21 +1595,22 @@ export async function renderList(name, url, userAgent = '') {
   const path = project ? `/app/${project.name}` : '/'
   const query = (url.searchParams.get('q') ?? '').trim().slice(0, 60)
   // In the index's order, each with its project and what was asked of it.
-  const rows = await Promise.all(
+  const every = await Promise.all(
     index.previews
       .map((preview) => ({
         preview,
-        owner: shown.find((p) => p.name === preview.project),
+        owner: projects.find((p) => p.name === preview.project),
       }))
-      .filter(
-        (row) =>
-          row.owner &&
-          (!query || matches(row.preview, row.owner.label, query)),
-      )
+      .filter((row) => row.owner)
       .map(async (row) => ({
         ...row,
         request: await readRequest(row.preview),
       })),
+  )
+  const rows = every.filter(
+    (row) =>
+      shown.includes(row.owner) &&
+      (!query || matches(row.preview, row.owner.label, query)),
   )
   const busy = rows.some(
     (r) =>
@@ -1598,6 +1666,7 @@ export async function renderList(name, url, userAgent = '') {
     ),
     path,
     query,
+    soon: soonBar(every),
     body:
       (query && (groups || empty(`Rien pour « ${query} »`, 'Cherche un mot du titre, ou un numéro.'))) ||
       (groups &&
@@ -1828,6 +1897,45 @@ export async function handle(req, res) {
         'application/json',
       )
     }
+    const waiting = /^\/attendre\/([^/]+)\/([^/]+)$/.exec(url.pathname)
+    if (req.method === 'GET' && waiting) {
+      const page = await renderWaitPage(
+        waiting[1],
+        waiting[2],
+        req.headers['user-agent'],
+      )
+      return page
+        ? send(res, 200, page)
+        : send(res, 404, 'Not found', 'text/plain')
+    }
+    // « Démarrer, puis ouvrir », in a new tab: the start is asked, then the tab
+    // waits. A link, since a phone's other browser can't be handed a form; not
+    // from another site's page. Every place taken: its card asks first.
+    const launch = /^\/lancer\/([^/]+)\/([^/]+)$/.exec(url.pathname)
+    if (req.method === 'GET' && launch) {
+      const site = req.headers['sec-fetch-site']
+      if (site && site !== 'same-origin' && site !== 'none')
+        return send(res, 403, 'Forbidden', 'text/plain')
+      const index = await readIndex()
+      const preview = findPreview(index, launch[1], launch[2])
+      if (!preview) return send(res, 404, 'Not found', 'text/plain')
+      if (OFF.has(preview.state) && index.slots?.last)
+        return send(res, 303, '', 'text/plain', {
+          Location: cardLink(preview, 'lancer'),
+        })
+      if (OFF.has(preview.state))
+        await writeRequest(
+          preview,
+          nextRequest(
+            await readRequest(preview),
+            new URLSearchParams('preview=on'),
+            { looks: looksIn(index, preview) },
+          ),
+        )
+      return send(res, 303, '', 'text/plain', {
+        Location: `/attendre/${pathOf(preview)}`,
+      })
+    }
     // « Ouvrir » on a preview that runs: the time is written, then the preview.
     // One that went to sleep meanwhile: its card, where it can be woken.
     const opened = /^\/ouvrir\/([^/]+)\/([^/]+)$/.exec(url.pathname)
@@ -1886,6 +1994,9 @@ export async function handle(req, res) {
         const page = String(req.headers['x-panel-page'] ?? '')
         if (!/^\/(?!\/)/.test(page)) return link
         const from = new URL(page, ORIGIN)
+        // Asked from its waiting page: it stays there.
+        if (from.pathname === `/attendre/${pathOf(preview)}`)
+          return from.pathname
         const to = new URL(link, ORIGIN)
         if (from.pathname === '/') to.pathname = '/'
         for (const name of ['q', 'tous'])

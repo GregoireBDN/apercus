@@ -81,13 +81,14 @@ Un seul jeu, dessiné pour le panneau et écrit dans la page (`<svg class="ico">
 | carré rouge plein, corbeille rouge                | arrêter le serveur, supprimer l'app Expo                 |
 | trois points                                      | le reste d'une carte                                     |
 
-Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le retour, l'ouverture d'une étape, le bouton d'un réglage, dont le mot est juste à côté, et sur une carte les trois points, le carré rouge et la corbeille ; ils ont un `aria-label`.
+Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le retour, l'ouverture d'une étape, le bouton d'un réglage, dont le mot est juste à côté, et sur une carte les trois points, le carré rouge, la corbeille et la flèche qui démarre puis ouvre ; ils ont un `aria-label`.
 
 ## Les écrans
 
 - **Accueil, « Tout ».** Tous les aperçus de toutes les apps, rangés par ce qu'ils te demandent : « À valider », « En préparation », « Prêtes », « En échec ». C'est la page qui s'ouvre.
 - **Une app.** La même liste, pour une seule app. On y va par le choix de l'app, toujours visible sous l'en-tête. Il n'y a plus de menu à part.
-- **Tester.** Les étapes d'un aperçu, et en bas « Ouvrir l'aperçu » et « Fusionner ».
+- **Le clavier** (ordinateur) : `/` cherche, `J` et `K` changent de carte, `D` démarre, `O` ouvre, `A` arrête, `?` montre la liste.
+- **Tester.** Les étapes d'un aperçu, qu'on coche en touchant leur numéro (retenu sur l'appareil, jusqu'à la version suivante), et en bas « Ouvrir l'aperçu » et « Fusionner ».
 
 ## Une carte, de haut en bas
 
@@ -116,6 +117,8 @@ Demander de fusionner remplace le bandeau par la question. En échec, la ligne d
 - Le repère dit quand la pull request a changé : `#1388 · il y a 2 h`.
 - Éteint et à valider, il garde sa carte pleine, en haut de la liste (« À valider · éteint »). Les autres ont une carte en creux (un filet, pas de fond), comme une place libre, sous « Éteints ».
 - Un aperçu qui tourne dit quand il s'éteint (« S'éteint dans 1 h 20 »). Sous une heure, « Prolonger » lui rend son temps entier.
+- À côté de « Démarrer le serveur », la flèche en biais démarre puis ouvre : un nouvel onglet montre ce qui reste, et devient le site.
+- Ce qui est en route reste visible en bas de l'écran tant que sa carte ne l'est pas ; y toucher mène à la carte. Prête hors de l'écran, un bandeau vert le dit, avec « Ouvrir le site ». L'onglet du navigateur dit le même temps : « ~40 s · Aperçus ».
 - Arrêter n'a pas de question : la carte pâlit et un bandeau en bas laisse cinq secondes pour « Annuler ». Quitter la page confirme l'arrêt. « Tout arrêter » est dans les places, dès que deux tournent.
 - Le carré rouge est au bout de la ligne du serveur dès qu'il tourne ou se prépare ; sur une carte qui attend une place, il la retire de l'attente.
 - Quand toutes les places sont prises, « Démarrer le serveur » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
@@ -125,6 +128,8 @@ Demander de fusionner remplace le bandeau par la question. En échec, la ligne d
 
 - **Ce que tu touches reste sous tes yeux.** Quand une carte change de groupe, c'est la liste qui défile : la carte touchée garde sa hauteur à l'écran, et on reste sur la même page (« Tout » reste « Tout »).
 - Une carte qui change de place glisse depuis l'ancienne (360 ms, sans rebond). Une nouvelle apparaît en 200 ms. Une carte dont l'état change allume son contour dans la couleur du nouvel état, puis l'éteint (1,6 s).
+- Les trois points déplient la carte (280 ms), ce qui est dessous glisse.
+- Au doigt, une carte se pousse : à droite « Démarrer », à gauche « Arrêter ». Le mot est dessous, il s'allume quand lâcher suffit ; sans rien à faire de ce côté, la carte résiste.
 - « Ça travaille » : la pastille d'attente qui clignote par crans, la piste qui avance (sous un bouton qu'on vient de toucher, à côté d'un réglage en cours d'application). Une carte pas encore arrivée montre ses blocs, qui clignotent de la même façon. Pas de roue qui tourne, pas de reflet qui glisse.
 - Rien d'autre ne bouge, rien ne rebondit. Un appui décale le bouton d'un pixel.
 - Avec « réduire les animations », rien ne glisse ; le contour et le temps restent.
