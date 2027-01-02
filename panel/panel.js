@@ -50,9 +50,18 @@ async function load(address, options) {
   }
 }
 
+// The panel was updated since this page came: new cards, but the old style and
+// this old script. The whole page comes again.
+const BUILD = document.documentElement.dataset.build
+let outdated = false
+
 /** The same page again. Offline or the panel restarting: the stream
- * reconnects and asks again, nothing to do here. */
-const refresh = () => load(here())
+ * reconnects and asks again, nothing to do here. Updated: the page reloads,
+ * but not under the fingers of someone who types. */
+async function refresh() {
+  await load(here())
+  if (outdated && document.activeElement !== field) location.reload()
+}
 
 /** One part of the page, replaced only when it differs. */
 function swap(selector, next) {
@@ -220,7 +229,7 @@ const still = matchMedia('(prefers-reduced-motion: reduce)')
 const EASE = 'cubic-bezier(0.2, 0, 0, 1)'
 const cardsOf = (list) => [...list.querySelectorAll(':scope > .card[id]')]
 const inView = (box) => box.bottom > 0 && box.top < innerHeight
-const stateOf = (card) => card.querySelector('.state')?.textContent ?? ''
+const stateOf = (card) => card.dataset.word ?? ''
 
 /** Puts the new parts in the list. The card the owner looks at stays at the
  * same height of the screen; the others slide from where they were. */
@@ -292,6 +301,8 @@ function arrange(list, nodes) {
 }
 
 function show(next) {
+  outdated = next.documentElement.dataset.build !== BUILD
+  if (outdated) return false
   const list = document.querySelector('.list')
   const fresh = next.querySelector('.list')
   // A page of another shape (an error, a new version): the plain way.
@@ -313,7 +324,7 @@ function show(next) {
     nodes.length === count &&
     nodes.every((node, i) => node === list.children[i])
   const waited = new Set(
-    [...document.querySelectorAll('.card[id]:has(.card-bar .btn.wait)')]
+    [...document.querySelectorAll('.card[id]:has(.wait[data-thing="site"])')]
       .filter((card) => card.dataset.state !== 'up')
       .map((card) => card.id),
   )
@@ -537,7 +548,7 @@ function look() {
   touched = ''
   scrollTo(0, 0)
   document.querySelector('.list').scrollTo(0, 0)
-  return load(here())
+  return load(here()).then(() => outdated && location.reload())
 }
 field?.addEventListener('input', () => {
   clearTimeout(typing)

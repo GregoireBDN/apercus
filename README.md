@@ -17,7 +17,7 @@ sur le serveur, toutes les 30 s (apercus.timer, utilisateur deploy)
 ```
 
 - **Le serveur vient chercher** : aucun workflow n'a de clé du serveur. Le moteur et les réglages viennent du `main` de ce dépôt, les fichiers Docker du `main` du projet. Une PR n'apporte que des images.
-- **Éteints par défaut** : le panneau liste toutes les PR ouvertes du dépôt, et rien ne tourne sans le propriétaire. « Démarrer le serveur » allume un aperçu, « Ouvrir le site » l'ouvre. Il s'éteint seul 2 h après la dernière ouverture (`PREVIEW_SLEEP_AFTER`, en secondes), ou tout de suite par le carré rouge.
+- **Éteints par défaut** : le panneau liste toutes les PR ouvertes du dépôt, et rien ne tourne sans le propriétaire. « Démarrer » allume un aperçu, « Ouvrir » l'ouvre. Il s'éteint seul 2 h après la dernière ouverture (`PREVIEW_SLEEP_AFTER`, en secondes), ou tout de suite par le carré rouge.
 - **Éteint ne veut pas dire effacé** : les conteneurs sont arrêtés, sans mémoire ni processeur ; la base et les images restent, donc il se rallume sans tout refaire. Tout est effacé à la fermeture de la PR. Une nouvelle version poussée pendant qu'il dort est installée quand on le rouvre.
 - **Tout de suite** : une demande du panneau lance `bin/apercus apply` (`apercus-apply.path`), sans attendre les 30 s. Un arrêt n'attend même pas un déploiement en cours.
 - **Places** : 6 aperçus allumés au plus (`MAX_RUNNING`) ; au plafond, la demande la plus ancienne attend une place. `PREVIEW_AUTO_START=review` (les PR `visuel` ou `à-valider`) ou `all` en fait aussi démarrer seuls, 3 au plus (`MAX_PREVIEWS`) : un par projet d'abord, puis les PR `visuel`, puis les plus récentes.

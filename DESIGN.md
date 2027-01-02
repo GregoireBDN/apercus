@@ -16,10 +16,11 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 ## Parler
 
 - Français, tutoiement, mots de tous les jours. Une carte porte le titre et la phrase que la pull request donne dans sa section « Aperçu ».
-- Un bouton est un verbe : « Tester », « Fusionner », « Corriger », « Annuler », « Effacer ». Sur une carte, il dit aussi sur quoi il agit, parce qu'elle a deux choses : « Démarrer le serveur », « Ouvrir le site », « Créer l'app Expo », « Ouvrir l'app ».
+- Un bouton est un verbe : « Tester », « Fusionner », « Corriger », « Annuler », « Effacer ». Sur une carte, le nom de sa ligne (« Site », « App Expo ») dit sur quoi il agit : « Démarrer », « Ouvrir », « Créer ». Son `aria-label` dit tout : « Démarrer le serveur ».
+- **Une chose n'est écrite qu'une fois.** Le titre du groupe dit « À valider » ou « En préparation » : la carte ne le répète pas. L'état du site et celui de l'app sont sur leur ligne, nulle part ailleurs.
 - Un état est un mot : « À valider », « Prête », « Construction », « Démarrage », « Échec des images », « Suppression ».
-- Une attente se lit dans le bouton lui-même : il se remplit en `filling` et dit ce qu'il fait et le temps qui reste, « Démarrage ~40 s ». Le même bouton est « Démarrer le serveur », puis l'attente, puis « Ouvrir le site » ; « Créer l'app Expo » suit la même règle. Le temps se compte sur les derniers démarrages mesurés, jusqu'à « Ouvrir le site », et avance chaque seconde. Dépassé, il dit « bientôt », jamais un temps négatif ni un bouton plein.
-- Un démarrage complet montre ses étapes sous le titre : Construction, Images, Données, Site. Un réveil n'en a pas.
+- Une attente se lit sur la ligne de ce qui arrive : ce qu'elle fait et le temps qui reste, « Démarrage, ~40 s », et une barre cyan qui avance en bas de la ligne. Le temps se compte sur les derniers démarrages mesurés, jusqu'à « Ouvrir », et avance chaque seconde. Dépassé, il dit « bientôt », jamais un temps négatif ni une barre pleine.
+- Un démarrage complet dit son étape en cours, d'un mot : « Construction », « Images », « Données », « Démarrage ».
 - Un échec dit pourquoi en une phrase, puis « Réessayer » et « Corriger ». Un échec des images se répare sur GitHub : « Voir l'erreur », sans « Réessayer ».
 - Un avis est une phrase entière qui dit la conséquence : « Jeton GitHub expiré : la fusion est coupée. », « GitHub ne répond pas pour Capi : rien ne démarre pour l'instant. », « Sans jeton GitHub, la liste se met à jour toutes les 7 min. »
 - Quand une action manque, dire pourquoi à sa place : « Pas encore à valider : la fusion viendra quand la pull request sera prête. »
@@ -28,8 +29,8 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 ## Couleur
 
 - Page sur `ground`, cartes, étapes et avis sur `surface`, boutons secondaires et pistes sur `fill`.
-- Texte en `ink`, texte secondaire en `muted`. Seul lien coloré : `link`, pour le numéro de pull request et l'anneau de focus.
-- Le bouton plein est en `ink` avec `on-ink` : noir sur clair, blanc cassé sur sombre. Il est réservé à ce qui s'ouvre : « Ouvrir le site », « Ouvrir l'app » ou son « Code QR ». Ce qui met en route (« Démarrer le serveur », « Créer l'app Expo ») a un filet `ink`, sans fond plein.
+- Texte en `ink`, texte secondaire en `muted`. Le numéro de pull request est un lien en `muted`, sous le titre : il ne doit pas attirer l'œil avant lui. `link` sert à « Prolonger », « Voir l'erreur » et l'anneau de focus.
+- Le bouton plein est en `ink` avec `on-ink` : noir sur clair, blanc cassé sur sombre. Il est réservé à ce qui s'ouvre : « Ouvrir » ou le « Code QR » de l'app. Ce qui met en route (« Démarrer », « Créer », « Réessayer ») a un filet `ink`, sans fond plein.
 - Les signaux, toujours en fond de pastille avec une icône en `on-signal` et un mot à côté :
 
 | Token            | Sens                                                             |
@@ -41,7 +42,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 | `signal-magenta` | L'apparence d'un aperçu (Dév, Staging)                           |
 | `signal-grey`    | Sans urgence : suppression                                       |
 
-- `filling` est le cyan adouci pour porter du texte en `ink` : il ne sert qu'au bouton qui se remplit.
+- `filling` est le cyan adouci pour porter du texte en `ink` : il ne sert qu'à ce qui se remplit en bas de l'écran.
 - N'écris jamais de texte en couleur signal, et n'écris sur une couleur signal que « Fusionner ». Le jaune, le cyan et le vert sont trop clairs pour porter du texte sur `surface`.
 - Le rouge qui porte du texte est `danger` avec `on-danger`, pas `signal-red`.
 - Le vert et le rouge de la mire ont presque la même clarté : ne compte jamais sur eux seuls. La coche, la croix et le mot font la différence.
@@ -50,8 +51,8 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 ## Typographie
 
 - Archivo pour tout le texte (`--font-sans`), IBM Plex Mono pour les repères (`--font-mono`). Les deux sont dans `panel/fonts/`, servies par le panneau lui-même.
-- Le nom « Aperçus » (`text-wordmark`) et les titres de groupe (`text-label`) sont en largeur 112 % (`font-stretch`), comme un bandeau d'antenne. Le reste est en largeur normale.
-- Titre de carte en `text-title`, résumé en `text-body` et `muted`, bouton en `text-button`.
+- Le nom « Aperçus » (`text-wordmark`) est en largeur 112 % (`font-stretch`), comme un bandeau d'antenne. Le reste est en largeur normale.
+- Du plus fort au plus discret : titre de groupe (20 px, avec son nombre en `muted`), titre de carte (19 px), sa phrase (16 px, en `ink`), le numéro et la date (15 px, `muted`).
 - Deux graisses par écran en dehors du nom : 400 pour lire, 600 ou 650 pour agir et nommer.
 
 ## Espace et formes
@@ -60,7 +61,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 - Marge de page et de carte : `space-4`. Entre deux cartes et entre les blocs d'une carte : `space-3`. Entre deux boutons : `space-2`.
 - Tout ce qui se touche fait au moins `tap` (44 px). Un bouton fait `control` (48 px).
 - La page tient sans défilement de côté jusqu'à 320 px.
-- À partir de 880 px, la page devient un cadre fixe : l'en-tête en haut sur toute la largeur, les apps dans une colonne de 288 px à gauche sous leur titre « Apps », tous deux sur `surface` et bordés d'un filet `edge` ; la liste à droite, sur `ground`. La page elle-même ne défile pas : la colonne des apps et la liste défilent chacune pour soi. Sur un téléphone, c'est la page qui défile.
+- À partir de 880 px, la page devient un cadre fixe : l'en-tête en haut sur toute la largeur, les apps dans une colonne de 288 px à gauche sous leur titre « Apps », tous deux sur `surface` et bordés d'un filet `edge`, les places en bas de cette colonne ; la liste à droite, sur `ground`. La page elle-même ne défile pas : la colonne des apps et la liste défilent chacune pour soi. Sur un téléphone, c'est la page qui défile.
 
 ## Icônes
 
@@ -92,38 +93,41 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 
 ## Une carte, de haut en bas
 
-1. Où ça en est : l'état, puis le repère (`#1388 · a1b2c3d`), et seuls au bout de la ligne les trois points. Sur un téléphone, le commit s'efface.
-2. Ce que c'est : le titre, sa phrase.
-3. Son bandeau, sur fond `fill`, une ligne par chose :
-   - **le serveur** : « Démarrer le serveur » quand il est éteint ; quand il tourne, « Ouvrir le site » et, au bout, le carré rouge qui l'arrête ; en route, le bouton qui se remplit (« Démarrage ~40 s ») ;
-   - **l'app Expo**, pour un projet qui en a une : « Créer l'app Expo » ; une fois créée, « Ouvrir l'app » sur un téléphone ou « Code QR » sur un ordinateur, et, au bout, la corbeille qui la supprime ; en route, « Création ~3 min » ;
-   - « Fusionner » quand c'est à valider (ou son état, grisé).
+1. Ce que c'est : le titre, et au bout les trois points. Puis sa phrase, puis le numéro et la date (`#1388, il y a 2 h`). Le commit ne se montre que pour confirmer une fusion.
+2. **Une ligne par chose**, sur `ground` : une pastille d'état, le nom, ce qui se passe, et au bout ses boutons.
+   - **Site** : « Éteint » avec « Démarrer » et la flèche qui démarre puis ouvre ; en route, sa barre ; en marche, « S'éteint dans 1 h 20 » avec « Ouvrir » et le carré rouge qui l'arrête. Un échec a sa phrase, et ses boutons dessous.
+   - **App Expo**, pour un projet qui en a une : « Pas encore créée » avec « Créer » ; créée, « Ouvrir » sur un téléphone ou « Code QR » sur un ordinateur, et la corbeille. Une mise à jour en route laisse l'ancienne s'ouvrir.
 
-   Les deux ne dépendent pas l'un de l'autre : l'app se crée et s'ouvre serveur éteint, sauf quand elle parle à ce serveur, ce que la carte dit alors. Sur un écran large, le bandeau passe à droite de la carte, en colonne de 340 px : le même dessin que sur un téléphone, à côté du texte. Les trois points sont alors au bout de la première ligne du texte, et les cases s'ouvrent dessous sur toute la largeur.
+   Les deux ne dépendent pas l'une de l'autre : l'app se crée et s'ouvre serveur éteint, sauf quand elle parle à ce serveur, ce que sa ligne dit alors.
+3. « Fusionner » quand c'est à valider (ou son état, grisé), sur toute la largeur.
 
-4. Derrière les trois points, tout le reste, sous le bandeau : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », « Corriger »), puis les réglages (connexion et données démo, « Régénérer Expo »).
+   Sur un écran large, les lignes et « Fusionner » passent à droite du texte, en colonne de 430 px.
+
+4. Derrière les trois points, tout le reste, dessous : une case par action, sur `ground`, avec quelques mots qui la disent et sa commande au bout. Le bouton ne répète pas ces mots : il ne porte que son icône. D'abord ce qu'on fait (« Tester », « Corriger »), puis les réglages (connexion et données démo, « Régénérer Expo »).
 
 Les cases ont toutes la même taille : quatre par ligne sur un ordinateur, deux sur une tablette, empilées sur un téléphone. Une question ou une raison prend deux places. Ce qui n'a qu'un choix possible n'est pas un réglage : il n'est pas montré.
 
-Demander de fusionner remplace le bandeau par la question. En échec, la ligne du serveur porte « Réessayer » et « Corriger ».
+Demander de fusionner remplace les lignes par la question. En échec, la ligne du site porte « Réessayer » et « Corriger ».
+
+Éteint et pas à valider, un aperçu tient sur **une ligne** : son titre, son numéro, « Démarrer » et les trois points, qui cachent « Démarrer, puis ouvrir » et « Créer l'app Expo ». Ceux qui se suivent font une seule liste. S'il a déjà une app Expo, il garde la carte et ses deux lignes.
 
 ## Les places et les aperçus à la demande
 
-- En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase (« Un aperçu s'éteint seul 2 h après ta dernière ouverture. »).
-- Un aperçu est **éteint** par défaut. « Démarrer le serveur » l'allume et ne l'ouvre pas : « Ouvrir le site » prend sa place dès qu'il répond. Le bouton dit déjà le temps qu'il faut (« ~40 s »), une fois un démarrage mesuré.
+- **Les places** du serveur : une case par place, verte quand un aperçu tourne. Elles n'attendent rien de toi : en bas de la colonne des apps, avec la règle en une phrase, ou sur une seule ligne au-dessus de la liste sur un téléphone.
+- Le choix de l'app ne montre que son nombre, et rien s'il est nul.
+- Un aperçu est **éteint** par défaut. « Démarrer » l'allume et ne l'ouvre pas : « Ouvrir » prend sa place dès qu'il répond.
 - Tout ce qui sort du panneau (le site, GitHub, Claude) s'ouvre dans un nouvel onglet.
 - « Éteints » montre les 5 derniers modifiés ou arrêtés, puis « Voir les 12 autres ».
 - La cloche, dans l'en-tête, prévient cet appareil quand un site est prêt ou n'a pas pu démarrer ; pleine quand c'est actif. Sur iPhone, seulement depuis l'écran d'accueil.
-- L'image du site (56 × 70) est à droite du titre, dès qu'une a été prise ; sans elle, la carte ne change pas.
+- L'image du site (56 × 70) est à droite de la phrase, dès qu'une a été prise ; sans elle, la carte ne change pas.
 - « Chercher », dans l'en-tête, suit chaque lettre : titre, phrase, numéro, app, sans accents ni majuscules. Ce qu'on cherche reste quand on agit sur une carte.
-- Le repère dit quand la pull request a changé : `#1388 · il y a 2 h`.
-- Éteint et à valider, il garde sa carte pleine, en haut de la liste (« À valider · éteint »). Les autres ont une carte en creux (un filet, pas de fond), comme une place libre, sous « Éteints ».
+- Éteint et à valider, il garde sa carte entière, en haut de la liste. Les autres sont sur une ligne, sous « Éteints ».
 - Un aperçu qui tourne dit quand il s'éteint (« S'éteint dans 1 h 20 »). Sous une heure, « Prolonger » lui rend son temps entier.
-- À côté de « Démarrer le serveur », la flèche en biais démarre puis ouvre : un nouvel onglet montre ce qui reste, et devient le site.
+- La flèche en biais démarre puis ouvre : un nouvel onglet montre ce qui reste, et devient le site.
 - Ce qui est en route reste visible en bas de l'écran tant que sa carte ne l'est pas ; y toucher mène à la carte. Prête hors de l'écran, un bandeau vert le dit, avec « Ouvrir le site ». L'onglet du navigateur dit le même temps : « ~40 s · Aperçus ».
 - Arrêter n'a pas de question : la carte pâlit et un bandeau en bas laisse cinq secondes pour « Annuler ». Quitter la page confirme l'arrêt. « Tout arrêter » est dans les places, dès que deux tournent.
 - Le carré rouge est au bout de la ligne du serveur dès qu'il tourne ou se prépare ; sur une carte qui attend une place, il la retire de l'attente.
-- Quand toutes les places sont prises, « Démarrer le serveur » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
+- Quand toutes les places sont prises, « Démarrer » demande d'abord, sur la carte, en nommant l'aperçu qui attendra.
 - Les groupes, dans l'ordre : Épinglés (par « Épingler en haut », derrière les trois points), À valider (éteints compris), En marche, En préparation, En échec, En cours de suppression, En attente, Éteints.
 
 ## Mouvement
@@ -139,7 +143,7 @@ Demander de fusionner remplace le bandeau par la question. En échec, la ligne d
 ## Ce que le panneau impose
 
 - Des liens et des formulaires : tout marche sans script. Un état ouvert (réglages, confirmation) est dans l'adresse (`?reglages=`, `?merge=`, `?reset=`).
-- Un seul script, `panel/panel.js`, servi par le panneau : il écoute le flux `/events` et remplace sur place ce qui a changé, sans recharger la page ; un lien ou un bouton du panneau répond tout de suite (sa piste, les blocs des cartes) puis montre la réponse sur place. La page ne dit rien de la prochaine vérification : seulement « Hors ligne » quand le flux est perdu, et un avis quand la liste a du retard. Aucun script écrit dans la page, aucun venu d'ailleurs. Sans lui, la page se recharge seule à chaque vérification.
+- Un seul script, `panel/panel.js`, servi par le panneau : il écoute le flux `/events` et remplace sur place ce qui a changé, sans recharger la page (sauf quand le panneau a été mis à jour depuis : elle se recharge alors seule, mais pas pendant qu'on tape une recherche) ; un lien ou un bouton du panneau répond tout de suite (sa piste, les blocs des cartes) puis montre la réponse sur place. La page ne dit rien de la prochaine vérification : seulement « Hors ligne » quand le flux est perdu, et un avis quand la liste a du retard. Aucun script écrit dans la page, aucun venu d'ailleurs. Sans lui, la page se recharge seule à chaque vérification.
 - Aucun style en ligne (`style=""`) : la politique de sécurité du panneau le refuse. Toute variation est une classe (`.meter i.on`, `.s-wait`).
 - Polices et images servies par le panneau lui-même, rien d'un autre site.
 - Anneau de focus : 3 px en `link`, décalé de 2 px, sur tout ce qui se touche.
