@@ -53,6 +53,7 @@
 // Node's standard library only: nothing to install, run read-only by
 // panel/compose.yml.
 import { createHash, randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { lookup } from 'node:dns/promises'
 import {
   readFile,
@@ -75,6 +76,16 @@ const SCRIPT_FILE =
   new URL('./panel.js', import.meta.url).pathname
 const FONTS_DIR =
   process.env.PANEL_FONTS_DIR ?? new URL('./fonts', import.meta.url).pathname
+// The panel's version, in each page: a tab left open through an update reloads
+// itself, so it never shows new cards with the old style (panel.js).
+const BUILD = createHash('sha256')
+  .update(
+    [CSS_FILE, SCRIPT_FILE, new URL(import.meta.url).pathname]
+      .map((file) => readFileSync(file, 'utf8'))
+      .join('\0'),
+  )
+  .digest('hex')
+  .slice(0, 12)
 const ORIGIN = process.env.PANEL_ORIGIN ?? 'https://apercus.gbodin.cloud'
 const PORT = Number(process.env.PANEL_PORT ?? 8080)
 const MAX_BODY = 1024
@@ -641,20 +652,22 @@ export function lasts(left) {
 const SOON_OFF = 3600
 /** When a running preview turns itself off: `sleepAfter` after the last time
  * it was opened. « Prolonger » near the end: as if it was just opened. */
-function sleepLine(preview, request, sleepAfter, now = Date.now()) {
+function sleepWords(preview, request, sleepAfter, now = Date.now()) {
   if (!validAsk(request.preview) || request.preview.want !== 'on') return ''
   const until = (request.preview.at + sleepAfter) * 1000
   const left = (until - now) / 1000
   if (left <= 0) return ''
   const longer =
     left < SOON_OFF
-      ? `<form method="post" action="/pr/${pathOf(preview)}"><button name="preview" value="on" class="text-link">Prolonger</button></form>`
+      ? ` <form method="post" action="/pr/${pathOf(preview)}" class="bar-form"><button name="preview" value="on" class="text-link">Prolonger</button></form>`
       : ''
-  return `<div class="sleep"><p>S'éteint dans <span data-until="${until}">${lasts(left)}</span></p>${longer}</div>`
+  return `S'éteint dans <span data-until="${until}">${lasts(left)}</span>${longer}`
 }
 
-/** The places of the server: how many run, of how many, in cells. */
-function places(index, previews) {
+/** The places of the server: how many run, of how many, in cells. Twice in the
+ * page, panel.css shows one: under the apps on a wide screen (`side`), one line
+ * above the list on a phone. */
+function places(index, previews, side = false) {
   const max = Number.isInteger(index.slots?.max) ? index.slots.max : 0
   if (max < 1 || max > 12) return ''
   const used = Math.min(previews.filter(holdsPlace).length, max)
@@ -670,10 +683,10 @@ function places(index, previews) {
     used > 1
       ? `<form method="post" action="/arreter"><button name="tout" value="1" class="btn small stop-all">${ico('stop')}Tout arrêter</button></form>`
       : ''
-  return `<section class="places" aria-label="Places du serveur">
-      <div class="places-top"><p><b>${used} en marche</b> sur ${max} places</p>${all}</div>
-      <div class="meter" aria-hidden="true">${cells}</div>
-      <p class="places-rule">${rule}</p>
+  return `<section class="places${side ? ' side' : ''}" aria-label="Places du serveur">
+      <p><b>${used} ${used > 1 ? 'places prises' : 'place prise'} sur ${max}</b></p>
+      <div class="meter" aria-hidden="true">${cells}</div>${all}
+      ${side ? `<p class="places-rule">${rule}</p>` : ''}
     </section>`
 }
 const FAILURES = new Set(['failed', 'build-failed'])
@@ -721,39 +734,23 @@ export const about = (left) =>
     ? `~${Math.round(left / 60)} min`
     : `~${Math.max(5, Math.ceil(left / 5) * 5)} s`
 
-/** What is on its way, in the place of its button: the button itself fills up,
- * and says the time left. panel.js moves both every second from `data-since`
- * and `data-takes`. */
-function waitButton(on, now = Date.now()) {
-  const known = !Number.isNaN(on.since)
-  const gone = known ? Math.max(0, (now - on.since) / 1000) : 0
-  const late = gone >= on.takes
-  return `<span class="btn wait"${known ? ` data-since="${Math.round(on.since)}" data-takes="${on.takes}"` : ''}>
-      <progress max="100" value="${Math.min(96, Math.round((gone / on.takes) * 100))}" aria-label="${on.word}"></progress>
-      <span>${on.word}</span><b class="wait-left">${late ? 'bientôt' : about(on.takes - gone)}</b>
-    </span>`
-}
+/** The time left and its bar, moved every second by panel.js from `data-since`
+ * and `data-takes` of the block that holds them (`waitData`). */
+const isKnown = (on) => !Number.isNaN(on.since)
+const waitData = (on) =>
+  isKnown(on)
+    ? ` data-since="${Math.round(on.since)}" data-takes="${on.takes}"`
+    : ''
+const waitGone = (on, now = Date.now()) =>
+  isKnown(on) ? Math.max(0, (now - on.since) / 1000) : 0
+const waitLeft = (on) =>
+  waitGone(on) >= on.takes ? 'bientôt' : about(on.takes - waitGone(on))
+const waitBar = (on) =>
+  `<progress max="100" value="${Math.min(96, Math.round((waitGone(on) / on.takes) * 100))}" aria-label="${on.word}"></progress>`
 
-// A start from nothing, step by step; the engine names the one it is at.
-const STEPS = [
-  ['build', 'Construction'],
-  ['images', 'Images'],
-  ['data', 'Données'],
-  ['site', 'Site'],
-]
-/** Where a start is: what is done, what it does, what comes. Nothing for a
- * preview that only wakes up. */
-function stepsLine(preview) {
-  const at = preview.state === 'building' ? 'build' : preview.step
-  const now = STEPS.findIndex(([name]) => name === at)
-  if (now < 0) return ''
-  return `<ol class="steps-line" aria-label="Étapes du démarrage">${STEPS.map(
-    ([, word], i) =>
-      i < now
-        ? `<li class="done">${ico('check')}${word}</li>`
-        : `<li${i === now ? ' class="now" aria-current="step"' : ''}>${word}</li>`,
-  ).join('')}</ol>`
-}
+// A start from nothing, step by step: the engine names the one it is at, and
+// the site's line says it. A preview that only wakes up has none.
+const STEPS = { build: 'Construction', images: 'Images', data: 'Données' }
 
 const REASONS = {
   config: 'Les réglages Docker du projet ne sont pas valables.',
@@ -766,29 +763,33 @@ const REASONS = {
 const RUN_LINK =
   /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/
 /** Why it failed, in a sentence; for its images, where GitHub says it. */
-function failNote(preview) {
+function failWords(preview) {
   if (preview.state === 'build-failed')
-    return `<p class="why">La construction des images a échoué sur GitHub.${RUN_LINK.test(preview.run) ? ` <a class="text-link" ${leave(preview.run)}>Voir l'erreur</a>` : ''}</p>`
-  return preview.state === 'failed' && Object.hasOwn(REASONS, preview.why)
-    ? `<p class="why">${escape(REASONS[preview.why])}</p>`
-    : ''
+    return `La construction des images a échoué sur GitHub.${RUN_LINK.test(preview.run) ? ` <a class="text-link" ${leave(preview.run)}>Voir l'erreur</a>` : ''}`
+  return Object.hasOwn(REASONS, preview.why)
+    ? escape(REASONS[preview.why])
+    : 'Échec'
 }
 
-/** The tag of a preview's state. */
-export function stateTag(preview) {
+/** A preview's state: its colour, its icon, its word. */
+export function stateOf(preview) {
   if (preview.state === 'up') {
     const word = awaitsOwner(preview) ? 'À valider' : 'Prête'
-    if (preview.updating) return tag('wait', 'refresh', `${word} · mise à jour`)
+    if (preview.updating) return ['wait', 'refresh', `${word} · mise à jour`]
     return awaitsOwner(preview)
-      ? tag('review', 'you', word)
-      : tag('ready', 'check', word)
+      ? ['review', 'you', word]
+      : ['ready', 'check', word]
   }
   if (OFF.has(preview.state) && awaitsOwner(preview))
-    return tag('review', 'you', 'À valider · éteint')
-  const [tone, icon, text] = STATES[preview.state] ?? STATES.starting
-  return tag(tone, icon, text)
+    return ['review', 'you', 'À valider · éteint']
+  return STATES[preview.state] ?? STATES.starting
 }
-const tag = chip
+/** On the card itself, for panel.js (did it change?) and panel.css (the colour
+ * of the outline that says so). The group's title says it to the owner. */
+const stateData = (preview) => {
+  const [tone, , word] = stateOf(preview)
+  return ` data-state="${escape(preview.state)}" data-tone="${tone}" data-word="${word}"`
+}
 
 /** Whether the page should refresh by itself: something is on its way. */
 export const inTransition = (preview) =>
@@ -878,23 +879,27 @@ const openLink = (preview, userAgent, step) =>
 /** A card's top line: its state, then its mark (the pull request's number and
  * the commit it runs, a link to the pull request; on « Tout », its app's logo
  * first), and alone at the end the three dots that open the rest (`more`). */
-function cardTop(preview, project, more = '', pinned = false) {
-  const when =
-    Number.isInteger(preview.updated) && preview.updated > 0
-      ? `<span class="when" title="Dernière modification"> · <span data-at="${preview.updated}">${ago(Date.now() / 1000 - preview.updated)}</span></span>`
-      : ''
-  const sha = validSha(preview.sha)
-    ? `<span class="sha"> · ${preview.sha.slice(0, 7)}</span>`
-    : ''
+function cardTop(preview, more = '', pinned = false) {
+  // Pinned, its group no longer says that it waits for the owner.
+  const mine = pinned && awaitsOwner(preview)
   return `<header class="card-top">
-      ${stateTag(preview)}
-      <a class="meta" ${leave(preview.pullUrl)}>${project ? logo(project) : ''}#${preview.number}${sha}${when}</a>${pinned ? `<span class="pinned" title="Épinglé">${ico('pin')}</span>` : ''}${more}
+      <h3 class="title">${escape(preview.title)}</h3>
+      ${mine ? chip('review', 'you', 'À valider') : ''}${pinned ? `<span class="pinned" title="Épinglé">${ico('pin')}</span>` : ''}${more}
     </header>`
 }
 
-/** Its title and sentence in the owner's words (the index's `title` and
- * `summary`, from the pull request body). */
-function cardText(preview, withSummary = true) {
+/** Its number, which leads to the pull request, and when it last changed. */
+function cardMeta(preview, project) {
+  const when =
+    Number.isInteger(preview.updated) && preview.updated > 0
+      ? `<span class="when" title="Dernière modification">, <span data-at="${preview.updated}">${ago(Date.now() / 1000 - preview.updated)}</span></span>`
+      : ''
+  return `<a class="meta" ${leave(preview.pullUrl)}>${project ? logo(project) : ''}<span>#${preview.number}${when}</span></a>`
+}
+
+/** Its sentence in the owner's words (the index's `summary`, from the pull
+ * request body), then its number. */
+function cardText(preview, project, withSummary = true) {
   const summary =
     withSummary && typeof preview.summary === 'string'
       ? preview.summary.trim().slice(0, 200)
@@ -904,114 +909,186 @@ function cardText(preview, withSummary = true) {
     ? `<img class="shot" src="/images/${keyOf(preview)}.jpg?v=${preview.image}" alt="" width="56" height="70">`
     : ''
   return `<div class="card-text${image ? ' pictured' : ''}">
-      <h3 class="title">${escape(preview.title)}</h3>
       ${summary ? `<p class="summary">${escape(summary)}</p>` : ''}
+      ${cardMeta(preview, project)}
       ${image}
     </div>`
 }
 
-/** A greyed button: what is on its way, in the place of what cannot be asked
- * meanwhile. */
-const offButton = (text) =>
-  `<span class="btn off" aria-disabled="true">${escape(text)}</span>`
 /** A button of a card's bar that asks one thing of the engine. `only`: its
  * icon alone, a square at the end of its row, named for a screen reader. */
 const askButton = (preview, field, value, cls, inside, only = '') =>
   `<form method="post" action="/pr/${pathOf(preview)}" class="bar-form"><button name="${field}" value="${value}" class="btn${cls}"${only ? ` aria-label="${only}"` : ''}>${inside}</button></form>`
 
-/** The server's row of a card's bar: « Démarrer le serveur » while it is off,
- * then « Ouvrir le site » and the red square that stops it; greyed, what is on
- * its way. `last`: every place is taken, starting asks first. */
-function serverRow(preview, request, { userAgent, last }) {
+/** One thing of a preview, the site or its phone app: its name, its state in
+ * words, and at its end what can be asked of it. `on`: on its way, its line
+ * fills up at the bottom and says the time left. */
+function thing(kind, name, [tone, icon], words, { on, acts = '' } = {}) {
+  return `<div class="thing s-${tone}${on ? ' wait' : ''}" data-thing="${kind}"${on ? waitData(on) : ''}>
+      <span class="chip">${ico(icon)}</span>
+      <div class="what"><b>${name}</b><div class="says">${words}</div></div>
+      ${acts ? `<div class="acts">${acts}</div>` : ''}${on ? waitBar(on) : ''}
+    </div>`
+}
+const onWay = (word, on) =>
+  `${word}, <span class="wait-left">${waitLeft(on)}</span>`
+
+/** What starts the server; `last`: every place is taken, it asks first. */
+const startButton = (preview, last) =>
+  last
+    ? `<a class="btn start" href="${cardLink(preview, 'lancer')}" aria-label="Démarrer le serveur">${ico('play')}Démarrer</a>`
+    : askButton(
+        preview,
+        'preview',
+        'on',
+        ' start',
+        `${ico('play')}Démarrer`,
+        'Démarrer le serveur',
+      )
+const startAndOpen = (preview, userAgent) =>
+  leave(outLink(`${ORIGIN}/lancer/${pathOf(preview)}`, userAgent))
+
+/** The site's line: « Démarrer » while it is off, then « Ouvrir » and the red
+ * square that stops it; what is on its way, or why it failed. */
+function siteThing(preview, request, { userAgent, last, sleepAfter }) {
+  const line = (look, words, more) => thing('site', 'Site', look, words, more)
   const ask = askPending(preview, request)
   const stop = (name) =>
     askButton(preview, 'preview', 'off', ' second', ico('stop'), name)
-  if (ask === 'off') return offButton('Arrêt…')
+  const stopServer = stop('Arrêter le serveur')
+  if (ask === 'off') return line(['wait', 'hourglass'], 'Arrêt…')
   const on = wait(preview, request)
-  if (ask === 'on') return waitButton(on)
-  if (preview.state === 'up')
-    return `<a class="btn primary open" ${leave(openLink(preview, userAgent))}>Ouvrir le site ${ico('open')}</a>${stop('Arrêter le serveur')}`
-  if (FAILURES.has(preview.state))
-    return (
-      (preview.state === 'failed'
-        ? askButton(
-            preview,
-            'preview',
-            'on',
-            ' start',
-            `${ico('refresh')}Réessayer`,
-          )
-        : '') +
-      `<a class="btn" ${leave(fixLink(preview))}>${ico('fix')}Corriger</a>${stop('Arrêter le serveur')}`
+  if (ask === 'on')
+    return line(['wait', 'play'], onWay('Démarrage', on), { on })
+  if (on)
+    return line(
+      ['wait', preview.state === 'building' ? 'hourglass' : 'play'],
+      onWay(
+        preview.state === 'building'
+          ? STEPS.build
+          : (STEPS[preview.step] ?? on.word),
+        on,
+      ),
+      { on, acts: stopServer },
     )
+  if (preview.state === 'up')
+    return line(
+      preview.updating ? ['wait', 'refresh'] : ['ready', 'check'],
+      preview.updating
+        ? 'Mise à jour…'
+        : sleepWords(preview, request, sleepAfter) || 'En marche',
+      {
+        acts: `<a class="btn primary open" ${leave(openLink(preview, userAgent))} aria-label="Ouvrir le site">Ouvrir ${ico('open')}</a>${stopServer}`,
+      },
+    )
+  if (FAILURES.has(preview.state))
+    return line(['bad', 'cross'], failWords(preview), {
+      acts:
+        (preview.state === 'failed'
+          ? askButton(
+              preview,
+              'preview',
+              'on',
+              ' start',
+              `${ico('refresh')}Réessayer`,
+            )
+          : '') +
+        `<a class="btn" ${leave(fixLink(preview))}>${ico('fix')}Corriger</a>${stopServer}`,
+    })
   if (OFF.has(preview.state))
-    return last
-      ? `<a class="btn start" href="${cardLink(preview, 'lancer')}">${ico('play')}Démarrer le serveur</a>`
-      : askButton(
-          preview,
-          'preview',
-          'on',
-          ' start',
-          `${ico('play')}Démarrer le serveur${seconds(preview.takes, 0) ? ` <span class="btn-time">${about(preview.takes)}</span>` : ''}`,
-        ) +
-          `<a class="btn second" ${leave(outLink(`${ORIGIN}/lancer/${pathOf(preview)}`, userAgent))} aria-label="Démarrer, puis ouvrir le site" title="Démarrer, puis ouvrir le site">${ico('open')}</a>`
+    return line(['off', 'stop'], 'Éteint', {
+      acts:
+        startButton(preview, last) +
+        (last
+          ? ''
+          : `<a class="btn second" ${startAndOpen(preview, userAgent)} aria-label="Démarrer, puis ouvrir le site" title="Démarrer, puis ouvrir le site">${ico('open')}</a>`),
+    })
   if (preview.state === 'queued')
-    return offButton('En attente') + stop("Retirer de l'attente")
-  return (
-    (on ? waitButton(on) : offButton("Pas d'images")) +
-    stop('Arrêter le serveur')
-  )
+    return line(['off', 'hourglass'], "En attente d'une place", {
+      acts: stop("Retirer de l'attente"),
+    })
+  return line(['off', 'cross'], "Pas d'images pour ce commit", {
+    acts: stopServer,
+  })
 }
 
-/** The phone app's row, for a project that has one: « Créer l'app Expo », then
- * « Ouvrir l'app » on a phone or its code to scan on a computer, whose browser
- * cannot open Expo Go (panel.css shows one of the two), and the bin that
- * removes it. `canAsk`: the token works. */
-function expoRow(preview, request, canAsk) {
+/** The phone app's line, for a project that has one: « Créer », then « Ouvrir »
+ * on a phone or its code to scan on a computer, whose browser cannot open Expo
+ * Go (panel.css shows one of the two), and the bin that removes it. `canAsk`:
+ * the token works. */
+function expoThing(preview, request, canAsk) {
   const app = expoState(preview, request)
   if (!app) return ''
-  if (app.state === 'cutting') return offButton('Suppression…')
-  if (expoUrl(app))
-    return (
-      `<a class="btn primary expo-open" href="${escape(app.url)}">Ouvrir l'app ${ico('open')}</a>` +
-      `<a class="btn primary expo-scan" href="${escape(app.qr)}" target="_blank" rel="noreferrer">${ico('qr')}Code QR</a>` +
-      (canAsk
-        ? askButton(
+  const line = (look, words, more) =>
+    thing('expo', 'App Expo', look, words, more)
+  if (app.state === 'cutting') return line(['wait', 'trash'], 'Suppression…')
+  const on = app.state === 'building' && {
+    word: 'Création',
+    since: Date.parse(app.since ?? ''),
+    takes: EXPO_MINUTES * 60,
+  }
+  if (!expoUrl(app)) {
+    if (on) return line(['wait', 'hourglass'], onWay('Création', on), { on })
+    const failed = app.state === 'failed'
+    const words = failed ? "N'a pas pu être publiée" : 'Pas encore créée'
+    return line(
+      failed ? ['bad', 'cross'] : ['off', 'phone'],
+      canAsk ? words : `${words}. Jeton GitHub à renouveler`,
+      {
+        acts:
+          canAsk &&
+          askButton(
             preview,
             'expo',
-            'cut',
-            ' second',
-            ico('trash'),
-            "Supprimer l'app Expo",
-          )
-        : '')
+            'publish',
+            ' start',
+            failed ? `${ico('refresh')}Réessayer` : `${ico('plus')}Créer`,
+            failed ? "Réessayer l'app Expo" : "Créer l'app Expo",
+          ),
+      },
     )
-  if (app.state === 'building')
-    return waitButton({
-      word: 'Création',
-      since: Date.parse(app.since ?? ''),
-      takes: EXPO_MINUTES * 60,
+  }
+  const acts =
+    `<a class="btn primary expo-open" href="${escape(app.url)}" aria-label="Ouvrir l'app">Ouvrir ${ico('open')}</a>` +
+    `<a class="btn primary expo-scan" href="${escape(app.qr)}" target="_blank" rel="noreferrer">${ico('qr')}Code QR</a>` +
+    (canAsk
+      ? askButton(
+          preview,
+          'expo',
+          'cut',
+          ' second',
+          ico('trash'),
+          "Supprimer l'app Expo",
+        )
+      : '')
+  // The version that is there stays open to all while a newer one comes.
+  if (on) return line(['ready', 'check'], onWay('Mise à jour', on), { on, acts })
+  if (app.state === 'failed')
+    return line(['bad', 'cross'], "La mise à jour n'a pas pu être publiée", {
+      acts,
     })
-  if (!canAsk) return offButton('Jeton GitHub à renouveler')
-  return askButton(
-    preview,
-    'expo',
-    'publish',
-    ' start',
-    `${ico('plus')}${app.state === 'failed' ? "Réessayer l'app Expo" : "Créer l'app Expo"}`,
-  )
+  if (app.needsPreview && preview.state !== 'up')
+    return line(['off', 'phone'], "Démarre d'abord le site", { acts })
+  return line(['ready', 'check'], 'Prête', { acts })
 }
 
-/** A card's bar: a row for its server, one for its phone app, and
- * « Fusionner » (`slot`) when it is to validate. */
-function cardBar(preview, request, { userAgent, last, canAsk, slot = '' }) {
-  const row = (inside, cls = '') =>
-    inside ? `<div class="bar-row${cls}">${inside}</div>` : ''
+/** A card's bar: a line for its site, one for its phone app, and « Fusionner »
+ * (`slot`) when it is to validate. */
+function cardBar(preview, request, options) {
   return `<div class="card-bar">
-      ${row(serverRow(preview, request, { userAgent, last }))}
-      ${row(expoRow(preview, request, canAsk))}
-      ${row(slot, ' end')}
+      ${siteThing(preview, request, options)}
+      ${expoThing(preview, request, options.canAsk)}
+      ${options.slot ?? ''}
     </div>`
+}
+
+/** Whether a preview that is off fits on one line: its title, « Démarrer » and
+ * the dots. One with a phone app, there or on its way, keeps its two lines. */
+function isFlat(preview, request) {
+  if (!OFF.has(preview.state) || awaitsOwner(preview)) return false
+  if (askPending(preview, request)) return false
+  const app = expoState(preview, request)
+  return !app || (!expoUrl(app) && ['none', 'cut'].includes(app.state))
 }
 
 /** A preview that does not run (off, building, starting, failed, being
@@ -1021,21 +1098,26 @@ function waitingCard(
   preview,
   project,
   request,
-  { confirmStart, confirmMerge, last, openSettings, mergeEnabled, userAgent },
+  {
+    confirmStart,
+    confirmMerge,
+    last,
+    openSettings,
+    mergeEnabled,
+    userAgent,
+    sleepAfter,
+  },
 ) {
-  const failed = FAILURES.has(preview.state)
   const off = OFF.has(preview.state)
   // Asleep, it can still be merged as it was tested.
   const decision =
     off && preview.sha
       ? review(preview, request, { confirmMerge, mergeEnabled })
       : { slot: '' }
-  // In outline, like a free place; one the owner must look at is a full card.
-  const without = WITHOUT.has(preview.state) && !awaitsOwner(preview)
-  const ask = askPending(preview, request)
   const action = `/pr/${pathOf(preview)}`
   const removing = preview.state === 'removing'
   const open = openSettings && !removing
+  const flat = isFlat(preview, request)
   let bar = ''
   if (decision.confirm) bar = decision.confirm
   else if (off && confirmStart && last) {
@@ -1044,30 +1126,30 @@ function waitingCard(
       <p>Toutes les places sont prises. Démarrer celui-ci met en attente « ${escape(last.title)} » (#${last.number}).</p>
       <a class="btn" href="${cardLink(preview)}">Annuler</a><button name="preview" value="on" class="btn primary">${ico('play')}Démarrer</button>
     </form>`
-  } else if (!removing)
+  } else if (flat)
+    bar = `<div class="card-bar">${startButton(preview, last)}</div>`
+  else if (!removing)
     bar = cardBar(preview, request, {
       userAgent,
       last,
+      sleepAfter,
       canAsk: mergeEnabled,
       slot: decision.slot,
     })
-  const waits = ask === 'off' ? 'Arrêt demandé…' : ''
+  const more = removing ? '' : moreLink(preview, open)
   return `
-  <article class="card${preview.state === 'removing' ? ' gone' : ''}${without ? ' without' : ''}${open ? ' open' : ''}" id="${keyOf(preview)}" data-state="${escape(preview.state)}" tabindex="-1">
+  <article class="card${removing ? ' gone' : ''}${flat ? ' flat' : ''}${open ? ' open' : ''}" id="${keyOf(preview)}"${stateData(preview)} tabindex="-1">
     <div class="card-main">
-    ${cardTop(preview, project, removing ? '' : moreLink(preview, open), request.pin === true)}
-    ${cardText(preview, awaitsOwner(preview))}
+    ${cardTop(preview, flat ? '' : more, request.pin === true)}
+    ${cardText(preview, project, awaitsOwner(preview))}
     ${decision.outcome ?? ''}
-    ${stepsLine(preview)}
-    ${failNote(preview)}
-    ${removing ? '' : expoNote(preview, request)}
-    ${waits ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${waits}</p>` : ''}
     </div>
     ${bar}
+    ${flat ? more : ''}
     ${
       open
         ? `<section class="settings" aria-label="Actions et réglages">
-      ${expoTiles(preview, request, mergeEnabled)}
+      ${flat ? offTiles(preview, request, { userAgent, last, canAsk: mergeEnabled }) : expoTiles(preview, request, mergeEnabled)}
       ${pinTile(preview, request)}
       ${linkTile('Voir sur GitHub', 'open', preview.pullUrl)}
     </section>`
@@ -1093,34 +1175,7 @@ function expoState(preview, request) {
 }
 const expoBusy = (app) => app?.state === 'building' || app?.state === 'cutting'
 
-/** Minutes left while the phone app is published, at least one. */
-function expoLeft(app) {
-  const since = Date.parse(app.since ?? '')
-  return Number.isNaN(since)
-    ? EXPO_MINUTES
-    : Math.max(1, EXPO_MINUTES - Math.floor((Date.now() - since) / 60000))
-}
 const expoUrl = (app) => (app.state === 'cutting' ? '' : app.url)
-
-/** What the button cannot say: a newer version on its way or failed, or the
- * preview the app needs that does not run. */
-function expoNote(preview, request) {
-  const app = expoState(preview, request)
-  if (!app) return ''
-  const line = (tone, icon, text) => note('note expo-note', tone, icon, text)
-  if (app.state === 'failed')
-    return line('bad', 'cross', "L'app Expo n'a pas pu être publiée.")
-  if (!expoUrl(app)) return ''
-  if (app.state === 'building')
-    return line(
-      'wait',
-      'hourglass',
-      `Expo : nouvelle version dans ~${expoLeft(app)} min.`,
-    )
-  if (app.needsPreview && preview.state !== 'up')
-    return line('off', 'phone', "Pour l'app Expo, démarre d'abord le serveur.")
-  return ''
-}
 
 /** One action or setting, in its own tile: its name, its control at its end.
  * `form` makes the tile a form posting to that address. */
@@ -1171,6 +1226,27 @@ function expoTiles(preview, request, canAsk) {
     'Régénérer Expo',
     'refresh',
     app.behind ? 'en retard' : '',
+  )
+}
+
+/** Behind the dots of a preview on one line: what its line leaves out. */
+function offTiles(preview, request, { userAgent, last, canAsk }) {
+  const open = last
+    ? ''
+    : tile(
+        'Démarrer, puis ouvrir',
+        `<a class="btn small only" ${startAndOpen(preview, userAgent)} aria-label="Démarrer, puis ouvrir le site">${ico('open')}</a>`,
+      )
+  if (!expoState(preview, request)) return open
+  return (
+    open +
+    (canAsk
+      ? askTile(preview, 'expo', 'publish', "Créer l'app Expo", 'plus')
+      : tile(
+          'App Expo',
+          '<span class="tile-why">Jeton GitHub à renouveler</span>',
+          { cls: ' double' },
+        ))
   )
 }
 
@@ -1250,8 +1326,8 @@ function card(
       openSettings,
       mergeEnabled,
       userAgent,
+      sleepAfter,
     })
-  const stopping = askPending(preview, request) === 'off'
   // A look asked before that is no longer offered: the running one.
   const look = looks.some((l) => l.value === request.look)
     ? request.look
@@ -1262,19 +1338,18 @@ function card(
   const open = openSettings || confirmReset
   const decision = review(preview, request, { confirmMerge, mergeEnabled })
   return `
-  <article class="card${open ? ' open' : ''}" id="${keyOf(preview)}" data-state="${escape(preview.state)}" tabindex="-1">
+  <article class="card${open ? ' open' : ''}" id="${keyOf(preview)}"${stateData(preview)} tabindex="-1">
     <div class="card-main">
-    ${cardTop(preview, project, moreLink(preview, open), request.pin === true)}
-    ${cardText(preview)}
+    ${cardTop(preview, moreLink(preview, open), request.pin === true)}
+    ${cardText(preview, project)}
     ${decision.outcome ?? ''}
-    ${expoNote(preview, request)}
-    ${stopping ? '' : sleepLine(preview, request, sleepAfter)}
-    ${busy || stopping ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${stopping ? 'Arrêt demandé…' : 'Application en cours…'}</p>` : ''}
+    ${busy ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>Application en cours…</p>` : ''}
     </div>
     ${
       decision.confirm ??
       cardBar(preview, request, {
         userAgent,
+        sleepAfter,
         canAsk: mergeEnabled,
         slot: decision.slot,
       })
@@ -1309,7 +1384,7 @@ export async function renderWaitPage(project, n, userAgent = '') {
   const request = await readRequest(preview)
   const ready = preview.state === 'up' && !askPending(preview, request)
   return `<!doctype html>
-<html lang="fr">
+<html lang="fr" data-build="${BUILD}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -1328,13 +1403,12 @@ ${HEAD_ICONS}
     ${LOST}
   </header>
   <main class="list">
-    <article class="card" id="${keyOf(preview)}" data-state="${escape(preview.state)}"${ready ? ` data-go="/ouvrir/${pathOf(preview)}"` : ''}>
+    <article class="card" id="${keyOf(preview)}"${stateData(preview)}${ready ? ` data-go="/ouvrir/${pathOf(preview)}"` : ''}>
       <div class="card-main">
+        ${cardTop(preview)}
         ${cardText(preview)}
-        ${stepsLine(preview)}
-        ${failNote(preview)}
       </div>
-      <div class="card-bar"><div class="bar-row">${serverRow(preview, request, { userAgent, last: null })}</div></div>
+      <div class="card-bar">${siteThing(preview, request, { userAgent, last: null, sleepAfter: Number(index.sleepAfter) || 7200 })}</div>
     </article>
     <p class="summary">Cette page devient le site dès qu'il répond.</p>
   </main>
@@ -1352,11 +1426,10 @@ function soonBar(rows) {
     .filter(({ on }) => on)
   return `<div class="soons">${coming
     .slice(0, 3)
-    .map(({ preview, on }) => {
-      const known = !Number.isNaN(on.since)
-      const gone = known ? Math.max(0, (Date.now() - on.since) / 1000) : 0
-      return `<a class="soon wait" href="${cardLink(preview)}" data-card="${keyOf(preview)}"${known ? ` data-since="${Math.round(on.since)}" data-takes="${on.takes}"` : ''}><progress max="100" value="${Math.min(96, Math.round((gone / on.takes) * 100))}" aria-label="${on.word}"></progress><span>${escape(preview.title)}</span><b class="wait-left">${gone >= on.takes ? 'bientôt' : about(on.takes - gone)}</b></a>`
-    })
+    .map(
+      ({ preview, on }) =>
+        `<a class="soon wait" href="${cardLink(preview)}" data-card="${keyOf(preview)}"${waitData(on)}>${waitBar(on)}<span>${escape(preview.title)}</span><b class="wait-left">${waitLeft(on)}</b></a>`,
+    )
     .join('')}</div>`
 }
 
@@ -1385,7 +1458,7 @@ export async function renderTestPage(project, n, userAgent = '') {
   const owner = projectsOf(index).find((p) => p.name === preview.project)
   const app = expoApp(preview)
   return `<!doctype html>
-<html lang="fr">
+<html lang="fr" data-build="${BUILD}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -1455,42 +1528,27 @@ const logo = (project) =>
     ? `<img class="logo" src="/logos/${escape(project.logo)}" alt="" width="32" height="32">`
     : `<span class="logo letter" aria-hidden="true">${escape(project.label.slice(0, 1).toUpperCase())}</span>`
 
-/** What waits in a project, in a few words. */
-function projectStatus(previews) {
-  const count = (test) => previews.filter(test).length
-  const review = count(awaitsOwner)
-  const running = count((p) => p.state === 'up')
-  const coming = count((p) => ['building', 'starting'].includes(p.state))
-  const failed = count((p) => FAILURES.has(p.state))
-  const words = [
-    review && `${review} à valider`,
-    running && `${running} en marche`,
-    coming && `${coming} en préparation`,
-    failed && `${failed} en échec`,
-  ].filter(Boolean)
-  return words.length ? words.join(' · ') : 'Rien en marche'
-}
-
-/** One tab of the apps: its picture, its name, what waits there (in words on
- * a wide screen), and its count: the previews waiting for the owner, in
- * yellow, or else all of them. */
+/** One tab of the apps: its picture, its name and its count: the previews
+ * waiting for the owner, in yellow, or else those that run; none, no count. */
 function appTab({ href, picture, label, previews, current }) {
   const review = previews.filter(awaitsOwner).length
   // Those that run or are on their way; the pull requests without one don't count.
   const total = previews.filter((p) => !WITHOUT.has(p.state)).length
   const count = review
     ? `<span class="count attn" aria-label="${review} à valider">${review}</span>`
-    : `<span class="count" aria-label="${total ? `${total} aperçu${total > 1 ? 's' : ''}` : 'aucun aperçu'}">${total}</span>`
+    : total
+      ? `<span class="count" aria-label="${total} aperçu${total > 1 ? 's' : ''}">${total}</span>`
+      : ''
   return `<a class="app-tab" href="${href}"${current ? ' aria-current="page"' : ''}>
       ${picture}
-      <span class="app-text"><span class="app-name">${escape(label)}</span><span class="app-status">${projectStatus(previews)}</span></span>
+      <span class="app-name">${escape(label)}</span>
       ${count}
     </a>`
 }
 
 /** The choice of the app, on every page: « Tout » first, then one tab per
  * project. `current` is a project's name, or '' for « Tout ». */
-function appTabs(projects, previews, current) {
+function appTabs(projects, previews, current, slots) {
   const tabs = [
     appTab({
       href: '/',
@@ -1509,7 +1567,7 @@ function appTabs(projects, previews, current) {
       }),
     ),
   ]
-  return `<nav class="apps" aria-label="Apps">${tabs.join('')}</nav>`
+  return `<nav class="apps" aria-label="Apps">${tabs.join('')}${slots}</nav>`
 }
 
 /** Nothing to show: the test card without its colours, and how to fill it. */
@@ -1572,7 +1630,7 @@ function layout({
   const next = nextCheck(index)
   const after = Math.min(refresh, refreshAfter(next) ?? Infinity)
   return `<!doctype html>
-<html lang="fr">
+<html lang="fr" data-build="${BUILD}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -1672,9 +1730,12 @@ export async function renderList(name, url, userAgent = '') {
         }),
       )
     return cards.length
-      ? `<h2 class="label">${label}</h2>${cards.join('')}${fold ? foldLink(path, fold) : ''}`
+      ? `<h2 class="label">${label} <span>${mine.length}</span></h2>${cards.join('')}${fold ? foldLink(path, fold) : ''}`
       : ''
   }).join('')
+  const known = index.previews.filter((p) =>
+    projects.some((o) => o.name === p.project),
+  )
   return layout({
     title: project ? `${project.label} · ${APP_NAME}` : APP_NAME,
     index,
@@ -1685,8 +1746,9 @@ export async function renderList(name, url, userAgent = '') {
         : Infinity,
     tabs: appTabs(
       projects,
-      index.previews.filter((p) => projects.some((o) => o.name === p.project)),
+      known,
       project ? project.name : '',
+      places(index, known, true),
     ),
     path,
     query,
@@ -1695,12 +1757,7 @@ export async function renderList(name, url, userAgent = '') {
     body:
       (query && (groups || empty(`Rien pour « ${query} »`, 'Cherche un mot du titre, ou un numéro.'))) ||
       (groups &&
-        places(
-          index,
-          index.previews.filter((p) =>
-            projects.some((o) => o.name === p.project),
-          ),
-        ) + groups) ||
+        places(index, known) + groups) ||
       (project
         ? empty(
             `Aucun aperçu pour ${project.label}`,

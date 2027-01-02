@@ -310,18 +310,6 @@ ul {
 .app-tab[aria-current='page'] .logo.letter {
   background: var(--on-ink);
 }
-.app-text {
-  display: grid;
-  min-width: 0;
-}
-.app-status {
-  display: none;
-  font: 400 13px/17px var(--font-sans);
-  color: var(--muted);
-}
-.app-tab[aria-current='page'] .app-status {
-  color: inherit;
-}
 .count {
   min-width: 22px;
   height: 22px;
@@ -340,21 +328,20 @@ ul {
 
 /* ---- Les titres de groupe --------------------------------------------- */
 .label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-  font: 600 12px/16px var(--font-sans);
-  font-stretch: 112%;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  margin-top: var(--space-4);
+  font: 700 20px/26px var(--font-sans);
+  letter-spacing: -0.01em;
+}
+.label span {
+  margin-left: var(--space-1);
   color: var(--muted);
+  font-weight: 500;
 }
 
 /* ---- La carte d'aperçu ------------------------------------------------ */
-/* La carte : ce qu'elle est en haut, avec ses trois points, puis son bandeau :
-   une ligne pour le serveur, une pour l'app Expo, et « Fusionner ». Le reste
-   s'ouvre dessous, en cases. */
+/* La carte : ce qu'elle est, le titre d'abord, avec ses trois points ; puis
+   une ligne pour le site, une pour l'app Expo, et « Fusionner ». Le reste
+   s'ouvre dessous, en cases. Éteint, un aperçu tient sur une ligne (.flat). */
 .card {
   background: var(--surface);
   border-radius: var(--radius-lg);
@@ -372,12 +359,8 @@ ul {
   position: relative;
   translate: var(--dx, 0);
 }
-.card.swiping > .card-main {
+.card.swiping > * {
   background: var(--surface);
-}
-.card.without.swiping > .card-main,
-.card.without.swiping > .card-bar {
-  background: var(--ground);
 }
 .card.swiping.back > * {
   transition: translate 0.2s cubic-bezier(0.2, 0, 0, 1);
@@ -408,21 +391,7 @@ ul {
   background: var(--danger);
   color: var(--on-danger);
 }
-/* L'image du site, à droite du titre. */
-.pictured {
-  grid-template-columns: minmax(0, 1fr) 56px;
-  grid-template-rows: auto 1fr;
-  column-gap: var(--space-3);
-}
-.shot {
-  grid-area: 1 / 2 / 3 / 3;
-  width: 56px;
-  height: 70px;
-  border-radius: var(--radius-sm);
-  outline: 1px solid var(--fill);
-  object-fit: cover;
-  object-position: top;
-}
+
 /* La cloche : pleine quand l'appareil est prévenu. */
 .bell:not([hidden]) {
   flex: none;
@@ -490,31 +459,10 @@ kbd {
   min-width: 0;
   padding: var(--space-4);
 }
-.card-bar {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  background: var(--fill);
-}
-.card-bar .btn {
-  flex: 1 1 0;
-  min-width: 0;
-}
-/* Une ligne par chose : le serveur, l'app Expo, la fusion. */
-.bar-row {
-  display: flex;
-  gap: var(--space-2);
-  min-width: 0;
-}
-/* Ce qui arrête ou supprime : un carré au bout de sa ligne, son icône seule. */
-.card-bar .btn.second {
-  flex: 0 0 var(--control);
-  padding: 0;
-}
 /* Ce qui met en route (« Démarrer le serveur », « Créer l'app Expo ») : un
    filet, le noir plein reste à ce qui s'ouvre. */
-.card-bar .btn.start {
+.card .btn.start {
+  background: none;
   box-shadow: inset 0 0 0 1.5px var(--ink);
 }
 .btn[name='expo'][value='cut'] .ico {
@@ -522,9 +470,6 @@ kbd {
 }
 .btn.plus[aria-expanded='true'] {
   box-shadow: inset 0 0 0 2px var(--ink);
-}
-.card-bar .btn:not(.primary, .merge, .off) {
-  background: var(--surface);
 }
 .card-bar .btn.off {
   box-shadow: inset 0 0 0 1px var(--edge-strong);
@@ -542,18 +487,7 @@ kbd {
 .bar-form {
   display: contents;
 }
-/* Un aperçu éteint : la carte en creux, comme une place libre. */
-.card.without {
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--edge);
-}
-.card.without .card-bar {
-  background: none;
-  padding-top: 0;
-}
-.card.without .card-bar .btn:not(.primary) {
-  background: var(--fill);
-}
+
 /* L'app dans Expo Go sur un téléphone, le code à scanner ailleurs. */
 .expo-scan.expo-scan {
   display: none;
@@ -570,32 +504,10 @@ kbd {
   width: 100%;
   margin-top: var(--space-2);
 }
-/* Les places du serveur : une case par place, allumée quand un aperçu tourne. */
-.places {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface);
-  border-radius: var(--radius-lg);
-}
-.places p {
-  font: 500 14px/18px var(--font-sans);
-}
-.places b {
-  font-weight: 700;
-}
-.places-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
+
 .stop-all .ico {
   color: var(--signal-red);
   fill: currentColor;
-}
-.stop-all {
-  white-space: nowrap;
 }
 .btn.fold {
   color: var(--muted);
@@ -604,9 +516,48 @@ kbd {
   display: grid;
   color: var(--muted);
 }
-.when {
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* Les places du serveur : une case par place, allumée quand un aperçu tourne.
+   Une ligne au-dessus de la liste ; sur un grand écran, sous les apps. */
+.places {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 28px;
+  font: 400 14px/19px var(--font-sans);
+}
+.places b {
+  font-weight: 600;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.places .meter {
+  flex: 1;
+  max-width: 160px;
+  margin-left: auto;
+}
+.places .meter i {
+  height: 8px;
+  background: var(--edge);
+}
+.places .meter i.on {
+  background: var(--signal-green);
+}
+.places-rule {
+  color: var(--muted);
+}
+.places.side {
+  display: none;
+}
+.stop-all {
+  white-space: nowrap;
+}
+@media (max-width: 350px) {
+  .places:has(.stop-all) .meter {
+    display: none;
+  }
+  .places form {
+    margin-left: auto;
+  }
 }
 /* Chercher : dans l'en-tête, à droite du nom. */
 .search {
@@ -641,20 +592,7 @@ kbd {
   color: var(--muted);
   opacity: 1;
 }
-/* L'heure d'extinction d'un aperçu qui tourne. */
-.sleep {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--space-3);
-  color: var(--muted);
-  font: 400 14px/20px var(--font-sans);
-}
-.sleep button {
-  padding: 12px 0;
-  margin: -12px 0;
-  font-weight: 600;
-}
+
 /* Ce qui flotte en bas de l'écran. */
 .floor {
   position: fixed;
@@ -732,6 +670,13 @@ kbd {
   box-shadow: inset 0 0 0 1.5px var(--ink);
   animation: rise 0.24s cubic-bezier(0.2, 0, 0, 1);
 }
+.wait-left {
+  font-variant-numeric: tabular-nums;
+}
+.soon .wait-left {
+  position: relative;
+  font: 700 18px/20px var(--font-sans);
+}
 .soon > span {
   position: relative;
   flex: 1;
@@ -772,133 +717,26 @@ kbd {
 .card.leaving {
   opacity: 0.45;
 }
-.places .meter i {
-  height: 10px;
-}
-.places .meter i.on {
-  background: var(--signal-green);
-}
-.places-rule {
-  color: var(--muted);
-}
 .skel {
   padding: var(--space-4);
   gap: var(--space-3);
 }
-/* Les plus petits téléphones : les mots d'abord. */
-@container (max-width: 310px) {
-  .when {
-    display: none;
-  }
-  .card-bar .btn:not(.second) .ico {
-    display: none;
-  }
-}
-/* Sur un écran large, le bandeau passe à droite de la carte, en colonne : le
-   même dessin que sur un téléphone, à côté du texte. Les cases s'ouvrent
-   dessous, sur toute la largeur. */
-@container (min-width: 620px) {
-  .card {
-    grid-template-columns: minmax(0, 1fr) 340px;
-  }
-  .card.gone,
-  .card.skel {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .card-main {
-    align-content: start;
-  }
-  .card-bar {
-    justify-content: center;
-  }
-  .card.without .card-bar {
-    padding-top: var(--space-3);
-  }
-  .settings {
-    grid-column: 1 / -1;
-  }
-  .summary {
-    max-width: 68ch;
-  }
-}
 .card.gone {
   background: none;
   box-shadow: inset 0 0 0 1px var(--edge);
-}
-.card-top {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 22px;
-}
-.card-top .state {
-  margin-right: var(--space-1);
-}
-.card-top .meta {
-  min-width: 0;
-  margin-right: auto;
-}
-.card-top:has(.plus) {
-  min-height: 30px;
 }
 /* Ce qui arrête porte partout le même carré rouge. */
 .btn[name='preview'][value='off'] .ico {
   color: var(--signal-red);
   fill: currentColor;
 }
-/* Les trois points, seuls au bout de la première ligne : 44 px à toucher. */
-.card-top .btn.plus {
-  position: relative;
-  flex: none;
-  width: 44px;
-  min-height: 36px;
-  margin: -7px 0;
-  padding: 0;
-}
-.card-top .btn.plus::before {
-  content: '';
-  position: absolute;
-  inset: -4px 0;
-}
 .card .btn.second .ico {
   flex: none;
-}
-.card.without .card-top .btn.plus {
-  background: var(--fill);
-}
-@container (max-width: 480px) {
-  .card-top:has(.plus) .sha {
-    display: none;
-  }
-}
-.meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font: 500 12.5px/16px var(--font-mono);
-  color: var(--muted);
-  white-space: nowrap;
-}
-a.meta {
-  min-width: var(--tap);
-  justify-content: flex-end;
-  color: var(--link);
-  /* Zone de toucher de 44 px sans agrandir la ligne. */
-  padding: 14px 0;
-  margin: -14px 0;
 }
 .meta .logo {
   width: 18px;
   height: 18px;
   border-radius: var(--radius-sm);
-}
-.card-text {
-  display: grid;
-  gap: var(--space-1);
-}
-.title {
-  font: 650 17px/22px var(--font-sans);
-  overflow-wrap: anywhere;
 }
 .summary {
   color: var(--muted);
@@ -914,10 +752,240 @@ a.meta {
 .row.one {
   grid-template-columns: 1fr;
 }
-.why {
-  align-self: center;
+
+/* Le titre d'abord, et les trois points au bout. */
+.card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.card-top .state,
+.pinned {
+  height: 25px;
+  align-content: center;
+}
+.title {
+  flex: 1;
+  min-width: 0;
+  font: 650 19px/25px var(--font-sans);
+  overflow-wrap: anywhere;
+}
+/* Les trois points : 44 px à toucher, sans agrandir la ligne. */
+.card .btn.plus {
+  flex: none;
+  width: var(--tap);
+  min-height: var(--tap);
+  margin: -9px -8px -10px 0;
+  padding: 0;
+  background: none;
+}
+.card-text {
+  display: grid;
+  gap: 6px;
+}
+.card .summary {
+  font-size: 16px;
+  line-height: 23px;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.meta {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
   color: var(--muted);
-  font: 400 13px/17px var(--font-sans);
+  font: 400 15px/20px var(--font-sans);
+}
+a.meta {
+  min-width: var(--tap);
+  /* Zone de toucher de 44 px sans agrandir la ligne. */
+  padding: 12px 0;
+  margin: -12px 0;
+}
+.top a.meta {
+  justify-content: flex-end;
+}
+@media (hover: hover) {
+  a.meta:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+/* L'image du site, à droite de la phrase. */
+.pictured {
+  grid-template-columns: minmax(0, 1fr) 56px;
+  grid-template-rows: auto 1fr;
+  align-items: start;
+  column-gap: var(--space-3);
+}
+.pictured > :not(.shot) {
+  grid-column: 1;
+}
+.shot {
+  grid-area: 1 / 2 / 3 / 3;
+  width: 56px;
+  height: 70px;
+  border-radius: var(--radius-sm);
+  outline: 1px solid var(--fill);
+  object-fit: cover;
+  object-position: top;
+}
+
+/* ---- Une ligne par chose : le site, l'app Expo ------------------------- */
+.card-bar {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0 var(--space-4) var(--space-4);
+}
+.thing {
+  position: relative;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-height: 60px;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--ground);
+  overflow: hidden;
+}
+.what {
+  display: grid;
+  min-width: 0;
+}
+.what b,
+.wait-left,
+[data-until] {
+  white-space: nowrap;
+}
+.what b {
+  font: 650 16px/21px var(--font-sans);
+}
+.says {
+  color: var(--muted);
+  font: 400 15px/20px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.says .text-link {
+  white-space: nowrap;
+  /* Zone de toucher plus haute sans agrandir la ligne. */
+  padding: 12px 0;
+  margin: -12px 0;
+  font-weight: 600;
+}
+.acts {
+  display: flex;
+  gap: var(--space-2);
+}
+.acts .btn,
+.flat .card-bar .btn {
+  min-height: var(--tap);
+  white-space: nowrap;
+}
+.acts .btn:not(.primary, .start) {
+  background: var(--surface);
+}
+/* Ce qui arrête ou supprime : un carré au bout de sa ligne, son icône seule. */
+.acts .btn.second {
+  width: var(--tap);
+  padding: 0;
+}
+/* Un échec a une phrase et trois boutons : ils passent dessous. */
+.thing.s-bad .acts {
+  grid-column: 1 / -1;
+}
+.thing.s-bad .acts .btn:not(.second) {
+  flex: 1;
+}
+/* Sur un téléphone, « Prolonger » a sa ligne. */
+@container (max-width: 619px) {
+  .says button.text-link {
+    display: block;
+    width: max-content;
+  }
+}
+/* L'attente : la ligne se remplit en bas. */
+.thing.wait progress {
+  inset: auto 0 0;
+  height: 5px;
+  background: var(--fill);
+}
+.thing.wait progress::-webkit-progress-value {
+  background: var(--signal-cyan);
+}
+.thing.wait progress::-moz-progress-bar {
+  background: var(--signal-cyan);
+}
+
+/* ---- Un aperçu éteint : une ligne -------------------------------------- */
+.card.flat {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+.flat .card-main {
+  gap: 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+}
+.flat .title {
+  font: 600 16px/21px var(--font-sans);
+}
+.flat .card-bar:not(.asking) {
+  padding: var(--space-2) 0;
+}
+.card.flat > .btn.plus {
+  margin: 0 var(--space-1);
+}
+.flat .settings,
+.flat .asking {
+  grid-column: 1 / -1;
+}
+/* Ceux qui se suivent font une seule liste. */
+.card.flat + .card.flat {
+  margin-top: calc(var(--space-3) * -1);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.card.flat:has(+ .card.flat) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+/* Les plus petits téléphones : les mots d'abord. */
+@container (max-width: 310px) {
+  .acts .btn:not(.second) .ico,
+  .flat .btn.start .ico {
+    display: none;
+  }
+  .thing {
+    padding-left: var(--space-2);
+    column-gap: var(--space-2);
+  }
+}
+/* Sur un écran large, les lignes passent à droite du texte. Les cases
+   s'ouvrent dessous, sur toute la largeur. */
+@container (min-width: 620px) {
+  .card {
+    grid-template-columns: minmax(0, 1fr) 430px;
+  }
+  .card.gone,
+  .card.skel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card-main {
+    align-content: start;
+  }
+  .card-bar {
+    padding: var(--space-4) var(--space-4) var(--space-4) 0;
+  }
+  .settings {
+    grid-column: 1 / -1;
+  }
+  .summary {
+    max-width: 68ch;
+  }
 }
 
 /* ---- L'état : une pastille de mire, toujours avec son mot -------------- */
@@ -969,29 +1037,8 @@ a.meta {
     opacity: 0.35;
   }
 }
-/* Ce qui est en route, à la place de son bouton : il se remplit, et dit le
+/* Ce qui est en route : sa piste se remplit, et dit le
    temps qui reste (panel.js le fait avancer chaque seconde). */
-.btn.wait {
-  position: relative;
-  overflow: hidden;
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--edge-strong);
-  cursor: default;
-}
-.card .card-bar .btn.wait {
-  background: none;
-}
-.btn.wait:active {
-  translate: none;
-}
-.btn.wait > span,
-.wait-left {
-  position: relative;
-}
-.wait-left {
-  font: 700 18px/20px var(--font-sans);
-  font-variant-numeric: tabular-nums;
-}
 .wait progress {
   appearance: none;
   position: absolute;
@@ -1012,59 +1059,24 @@ a.meta {
 .wait progress::-moz-progress-bar {
   background: var(--filling);
 }
-/* Les étapes d'un démarrage complet. */
-.steps-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  color: var(--muted);
-  font: 400 14px/20px var(--font-sans);
-}
-.steps-line li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.steps-line li:not(.done)::before {
-  content: '';
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: var(--fill);
-}
-.steps-line .now {
-  color: var(--ink);
-  font-weight: 600;
-}
-.steps-line li.now::before {
-  background: var(--signal-cyan);
-  animation: blink 1.4s steps(2, jump-none) infinite;
-}
-.steps-line .ico {
-  width: 14px;
-  height: 14px;
-}
+
 .text-link {
   color: var(--link);
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-.btn-time {
-  color: var(--muted);
-  font: 500 13px/16px var(--font-mono);
 }
 /* Une carte dont l'état vient de changer : son contour s'allume, puis
    s'éteint. */
 .card.changed {
   animation: changed 1.6s ease-out;
 }
-.card.changed:has(.s-ready, .s-review) {
+.card.changed:is([data-tone='ready'], [data-tone='review']) {
   --flash: var(--signal-green);
 }
-.card.changed:has(.s-bad) {
+.card.changed[data-tone='bad'] {
   --flash: var(--signal-red);
 }
-.card.changed:has(.s-off) {
+.card.changed[data-tone='off'] {
   --flash: var(--signal-grey);
 }
 @keyframes changed {
@@ -1469,6 +1481,23 @@ code {
     width: 100%;
     max-width: var(--wide);
   }
+  .places:not(.side) {
+    display: none;
+  }
+  .places.side {
+    display: grid;
+    gap: var(--space-2);
+    margin-top: auto;
+    padding: var(--space-4) var(--space-2) 0;
+  }
+  .side .meter {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+  }
+  .side .meter i {
+    background: var(--fill);
+  }
   .app-tab .logo.letter {
     background: var(--fill);
   }
@@ -1488,10 +1517,8 @@ code {
     background: var(--on-ink);
     color: var(--ink);
   }
-  .app-status {
-    display: block;
-  }
-  .label:first-child {
+  .label:first-child,
+  .places + .label {
     margin-top: 0;
   }
 }
@@ -1499,7 +1526,6 @@ code {
 @media (prefers-reduced-motion: reduce) {
   .s-wait .chip .ico,
   .skel i,
-  .steps-line li.now::before,
   .toast,
   .soon,
   .work span,
