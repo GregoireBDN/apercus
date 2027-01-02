@@ -97,6 +97,7 @@ const {
   stateTag,
   wait,
   about,
+  lasts,
   inTransition,
   testSteps,
   nextCheck,
@@ -952,6 +953,49 @@ test('a start says its steps; a failure says why and can be tried again', async 
   await post('/pr/capi/72', 'preview=on')
   assert.match(cardOf(await page(), 72), /class="btn wait"/)
   await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-72.json'))
+  await writeIndex()
+})
+
+test('a running preview says when it turns off, and can be prolonged near the end', async () => {
+  const file = join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-13.json')
+  const html = async (ago) => {
+    const at = Math.floor(Date.now() / 1000) - ago
+    await writeFile(file, JSON.stringify({ preview: { want: 'on', at } }))
+    return cardOf(await (await fetch(base + '/app/capi')).text(), 13)
+  }
+  const early = await html(0)
+  assert.match(early, /S'éteint dans <span data-until="\d+">2 h</)
+  assert.doesNotMatch(early, /Prolonger/)
+  assert.match(
+    await html(6000),
+    />20 min<.*name="preview" value="on".*Prolonger/,
+  )
+  await rm(file)
+  assert.equal(lasts(4800), '1 h 20')
+  assert.equal(lasts(3900), '1 h 05')
+  assert.equal(lasts(10), '1 min')
+})
+
+test('« Tout arrêter » stops what holds a place, and nothing from elsewhere', async () => {
+  await writeIndex([
+    preview(81),
+    preview(82, { state: 'queued' }),
+    preview(83, { state: 'asleep' }),
+    preview(84, { state: 'building' }),
+  ])
+  assert.equal(
+    (await post('/arreter', 'tout=1', { Origin: 'https://evil.example' }))
+      .status,
+    403,
+  )
+  const res = await post('/arreter', 'tout=1', { 'X-Panel-Page': '/app/capi' })
+  assert.equal(res.headers.get('location'), '/app/capi')
+  for (const n of [81, 82]) {
+    assert.equal((await request(n)).preview.want, 'off')
+    await rm(join(process.env.PANEL_REQUESTS_DIR, `capi-pr-${n}.json`))
+  }
+  await assert.rejects(request(83))
+  await assert.rejects(request(84))
   await writeIndex()
 })
 

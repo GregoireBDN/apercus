@@ -462,6 +462,99 @@ ul {
 .places b {
   font-weight: 700;
 }
+.places-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.stop-all .ico {
+  color: var(--signal-red);
+  fill: currentColor;
+}
+/* L'heure d'extinction d'un aperçu qui tourne. */
+.sleep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  color: var(--muted);
+  font: 400 14px/20px var(--font-sans);
+}
+.sleep button {
+  padding: 12px 0;
+  margin: -12px 0;
+  font-weight: 600;
+}
+/* Ce qui flotte en bas de l'écran. */
+.floor {
+  position: fixed;
+  z-index: 5;
+  left: max(var(--space-4), env(safe-area-inset-left));
+  right: max(var(--space-4), env(safe-area-inset-right));
+  bottom: max(var(--space-4), env(safe-area-inset-bottom));
+  display: grid;
+  gap: var(--space-2);
+  justify-items: center;
+  pointer-events: none;
+}
+.floor > * {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 480px;
+}
+/* Un arrêt qui attend cinq secondes : sa barre se vide, « Annuler ». */
+.toast {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--on-ink);
+  animation: rise 0.24s cubic-bezier(0.2, 0, 0, 1);
+}
+.toast p {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.toast .btn {
+  flex: none;
+  background: var(--on-ink);
+  color: var(--ink);
+}
+.toast::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 4px;
+  background: var(--signal-red);
+  transform-origin: left;
+  animation: drain 5s linear forwards;
+}
+@keyframes rise {
+  from {
+    translate: 0 24px;
+    opacity: 0;
+  }
+}
+@keyframes drain {
+  to {
+    transform: scaleX(0);
+  }
+}
+.card.leaving {
+  opacity: 0.45;
+}
 .places .meter i {
   height: 10px;
 }
@@ -1132,6 +1225,7 @@ code {
   .s-wait .chip .ico,
   .skel i,
   .steps-line li.now::before,
+  .toast,
   .work span,
   .loading::after {
     animation: none;

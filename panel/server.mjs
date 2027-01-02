@@ -585,6 +585,32 @@ function awakeFor(index) {
   const minutes = Math.round((Number(index.sleepAfter) || 7200) / 60)
   return minutes % 60 ? `${minutes} min` : `${minutes / 60} h`
 }
+/** Seconds as a length: « 1 h 20 », « 12 min ». The same words as `lasts` in
+ * panel.js. */
+export function lasts(left) {
+  const minutes = Math.max(1, Math.round(left / 60))
+  const rest = minutes % 60
+  return minutes < 60
+    ? `${minutes} min`
+    : `${Math.floor(minutes / 60)} h${rest ? ` ${String(rest).padStart(2, '0')}` : ''}`
+}
+
+// « Prolonger » shows when less than this is left (seconds).
+const SOON_OFF = 3600
+/** When a running preview turns itself off: `sleepAfter` after the last time
+ * it was opened. « Prolonger » near the end: as if it was just opened. */
+function sleepLine(preview, request, sleepAfter, now = Date.now()) {
+  if (!validAsk(request.preview) || request.preview.want !== 'on') return ''
+  const until = (request.preview.at + sleepAfter) * 1000
+  const left = (until - now) / 1000
+  if (left <= 0) return ''
+  const longer =
+    left < SOON_OFF
+      ? `<form method="post" action="/pr/${pathOf(preview)}"><button name="preview" value="on" class="text-link">Prolonger</button></form>`
+      : ''
+  return `<div class="sleep"><p>S'éteint dans <span data-until="${until}">${lasts(left)}</span></p>${longer}</div>`
+}
+
 /** The places of the server: how many run, of how many, in cells. */
 function places(index, previews) {
   const max = Number.isInteger(index.slots?.max) ? index.slots.max : 0
@@ -598,8 +624,12 @@ function places(index, previews) {
     index.slots.autoStart === 'none'
       ? `Un aperçu s'éteint seul ${awakeFor(index)} après ta dernière ouverture.`
       : `Jusqu'à ${auto} démarrent tout seuls, les suivants à ta demande.`
+  const all =
+    used > 1
+      ? `<form method="post" action="/arreter"><button name="tout" value="1" class="btn small stop-all">${ico('stop')}Tout arrêter</button></form>`
+      : ''
   return `<section class="places" aria-label="Places du serveur">
-      <p><b>${used} en marche</b> sur ${max} places</p>
+      <div class="places-top"><p><b>${used} en marche</b> sur ${max} places</p>${all}</div>
       <div class="meter" aria-hidden="true">${cells}</div>
       <p class="places-rule">${rule}</p>
     </section>`
@@ -1149,6 +1179,7 @@ function card(
     userAgent,
     confirmStart,
     last,
+    sleepAfter,
   },
 ) {
   if (preview.state !== 'up')
@@ -1176,6 +1207,7 @@ function card(
     ${cardText(preview)}
     ${decision.outcome ?? ''}
     ${expoNote(preview, request)}
+    ${stopping ? '' : sleepLine(preview, request, sleepAfter)}
     ${busy || stopping ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${stopping ? 'Arrêt demandé…' : 'Application en cours…'}</p>` : ''}
     </div>
     ${
@@ -1402,6 +1434,7 @@ ${HEAD_ICONS}
     ${githubNotice(index.github)}
     ${body}
   </main>
+  <div class="floor"></div>
 </div>
 </body>
 </html>`
@@ -1460,6 +1493,7 @@ export async function renderList(name, url, userAgent = '') {
           userAgent,
           confirmStart: asked('lancer', r.preview),
           last: last || null,
+          sleepAfter: Number(index.sleepAfter) || 7200,
         }),
       )
     return cards.length
@@ -1728,6 +1762,25 @@ export async function handle(req, res) {
       const step = testSteps(preview)[Number(url.searchParams.get('etape')) - 1]
       return send(res, 303, '', 'text/plain', {
         Location: String(preview.url).replace(/\/$/, '') + (step?.path || '/'),
+      })
+    }
+    // « Tout arrêter »: every preview that holds a place, or waits for one.
+    if (req.method === 'POST' && url.pathname === '/arreter') {
+      if (req.headers.origin !== ORIGIN)
+        return send(res, 403, 'Forbidden', 'text/plain')
+      const index = await readIndex()
+      for (const preview of index.previews) {
+        if (!holdsPlace(preview) && preview.state !== 'queued') continue
+        const next = nextRequest(
+          await readRequest(preview),
+          new URLSearchParams('preview=off'),
+          { looks: looksIn(index, preview) },
+        )
+        await writeRequest(preview, next)
+      }
+      const from = String(req.headers['x-panel-page'] ?? '')
+      return send(res, 303, '', 'text/plain', {
+        Location: /^\/app\/[a-z][a-z0-9]{0,19}$/.test(from) ? from : '/',
       })
     }
     const match = /^\/pr\/([^/]+)\/([^/]+)$/.exec(url.pathname)

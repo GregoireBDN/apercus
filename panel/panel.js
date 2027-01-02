@@ -58,6 +58,15 @@ const tellLost = () => {
 
 // ---- The time left: counted down every second ----
 
+/** The same words as `lasts` in server.mjs. */
+function lasts(left) {
+  const minutes = Math.max(1, Math.round(left / 60))
+  const rest = minutes % 60
+  return minutes < 60
+    ? `${minutes} min`
+    : `${Math.floor(minutes / 60)} h${rest ? ` ${String(rest).padStart(2, '0')}` : ''}`
+}
+
 /** The same words as `about` in server.mjs. */
 const about = (left) =>
   left > 90
@@ -65,6 +74,10 @@ const about = (left) =>
     : `~${Math.max(5, Math.ceil(left / 5) * 5)} s`
 
 function tick() {
+  for (const mark of document.querySelectorAll('[data-until]')) {
+    const left = (Number(mark.dataset.until) - Date.now() - skew) / 1000
+    if (mark.textContent !== lasts(left)) mark.textContent = lasts(left)
+  }
   for (const block of document.querySelectorAll('.wait[data-since]')) {
     const gone = (Date.now() + skew - Number(block.dataset.since)) / 1000
     const takes = Number(block.dataset.takes)
@@ -85,7 +98,9 @@ function tick() {
  * left, the outline of a change): two parts with the same source are the same. */
 function source(node) {
   const copy = node.cloneNode(true)
-  copy.classList.remove('changed')
+  copy.classList.remove('changed', 'leaving')
+  for (const mark of copy.querySelectorAll('[data-until]'))
+    mark.textContent = ''
   for (const block of copy.querySelectorAll('.wait[data-since]')) {
     block.querySelector('.wait-left').textContent = ''
     block.querySelector('progress').removeAttribute('value')
@@ -174,6 +189,7 @@ function show(next) {
     nodes.length === count &&
     nodes.every((node, i) => node === list.children[i])
   if (!unchanged) arrange(list, nodes)
+  markLeaving()
   tick()
   return true
 }
@@ -264,6 +280,11 @@ document.addEventListener('submit', async (event) => {
   event.preventDefault()
   const body = new URLSearchParams(new FormData(form))
   if (button?.name) body.set(button.name, button.value)
+  if (
+    (button?.name === 'preview' && button.value === 'off') ||
+    button?.name === 'tout'
+  )
+    return stopLater(form.action, body, button.closest('.card'))
   if (button) {
     button.classList.add('loading')
     // A switch or a choice: as asked, before the answer.
@@ -276,7 +297,11 @@ document.addEventListener('submit', async (event) => {
       for (const choice of button.closest('.seg').children)
         choice.setAttribute('aria-pressed', String(choice === button))
   }
-  const shown = await load(form.action, {
+  await post(form.action, body)
+})
+
+async function post(action, body) {
+  const shown = await load(action, {
     method: 'POST',
     body,
     headers: { 'X-Panel-Page': location.pathname },
@@ -284,6 +309,71 @@ document.addEventListener('submit', async (event) => {
   // Refused, or the panel away: the plain way, which says why.
   if (!shown) return location.reload()
   if (shown.address) history.replaceState(null, '', shown.address)
+}
+
+// ---- Stopping: five seconds to change one's mind ----
+
+const UNDO = 5000
+// The stop that waits: its address and body, the cards it turns off.
+let leaving = null
+
+function markLeaving() {
+  for (const card of document.querySelectorAll('.card[id]'))
+    card.classList.toggle(
+      'leaving',
+      Boolean(leaving) &&
+        (leaving.card
+          ? leaving.card === card.id
+          : Boolean(card.querySelector('button[value="off"][name="preview"]'))),
+    )
+}
+
+/** Holds a stop for five seconds, with « Annuler » at the bottom. */
+function stopLater(action, body, card) {
+  // Another one was waiting: it goes now.
+  sendStop()
+  const toast = document.createElement('div')
+  toast.className = 'toast'
+  toast.setAttribute('role', 'status')
+  const words = document.createElement('p')
+  const title = card?.querySelector('.title')?.textContent
+  words.textContent = title
+    ? `« ${title} » s'arrête`
+    : "Tous les aperçus s'arrêtent"
+  const undo = document.createElement('button')
+  undo.className = 'btn small'
+  undo.textContent = 'Annuler'
+  undo.addEventListener('click', () => {
+    clearTimeout(leaving?.timer)
+    leaving = null
+    toast.remove()
+    markLeaving()
+  })
+  toast.append(words, undo)
+  document.querySelector('.floor').append(toast)
+  leaving = { action, body, card: card?.id, toast }
+  leaving.timer = setTimeout(sendStop, UNDO)
+  markLeaving()
+}
+
+function sendStop() {
+  if (!leaving) return
+  const { action, body, timer, toast } = leaving
+  clearTimeout(timer)
+  leaving = null
+  toast.remove()
+  markLeaving()
+  return post(action, body)
+}
+
+// The page goes away before the five seconds: the stop still counts.
+addEventListener('pagehide', () => {
+  if (!leaving) return
+  const { action, body, timer, toast } = leaving
+  clearTimeout(timer)
+  leaving = null
+  toast.remove()
+  fetch(action, { method: 'POST', body, keepalive: true }).catch(() => {})
 })
 
 addEventListener('popstate', refresh)
