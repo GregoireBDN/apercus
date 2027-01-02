@@ -39,6 +39,8 @@
   --signal-magenta: #b552a0;
   --signal-grey: #a9a598;
   --on-signal: #151514;
+  /* Le cyan, assez clair ou assez sombre pour porter du texte en `ink`. */
+  --filling: #a5d9dc;
   --danger: #b8322b;
   --on-danger: #ece9e0;
   --space-1: 4px;
@@ -70,6 +72,7 @@
     --edge-strong: #77746a;
     --link: #9db1f5;
     --signal-grey: #77746a;
+    --filling: #1f5d65;
     --danger: #e2675f;
     --on-danger: #151514;
   }
@@ -361,6 +364,7 @@ ul {
 }
 .card-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-4);
@@ -459,6 +463,146 @@ ul {
 .places b {
   font-weight: 700;
 }
+.places-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.stop-all .ico {
+  color: var(--signal-red);
+  fill: currentColor;
+}
+.stop-all {
+  white-space: nowrap;
+}
+.btn.fold {
+  color: var(--muted);
+}
+.pinned {
+  display: grid;
+  color: var(--muted);
+}
+.when {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Chercher : dans l'en-tête, à droite du nom. */
+.search {
+  flex: 0 1 280px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--fill);
+  color: var(--muted);
+}
+.search:focus-within {
+  outline: 3px solid var(--link);
+  outline-offset: 2px;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: var(--tap);
+  padding: 0;
+  border: 0;
+  outline: 0;
+  appearance: none;
+  background: none;
+  color: var(--ink);
+  font: 400 16px/20px var(--font-sans);
+}
+.search input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+/* L'heure d'extinction d'un aperçu qui tourne. */
+.sleep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  color: var(--muted);
+  font: 400 14px/20px var(--font-sans);
+}
+.sleep button {
+  padding: 12px 0;
+  margin: -12px 0;
+  font-weight: 600;
+}
+/* Ce qui flotte en bas de l'écran. */
+.floor {
+  position: fixed;
+  z-index: 5;
+  left: max(var(--space-4), env(safe-area-inset-left));
+  right: max(var(--space-4), env(safe-area-inset-right));
+  bottom: max(var(--space-4), env(safe-area-inset-bottom));
+  display: grid;
+  gap: var(--space-2);
+  justify-items: center;
+  pointer-events: none;
+}
+.floor > * {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 480px;
+}
+/* Un arrêt qui attend cinq secondes : sa barre se vide, « Annuler ». */
+.toast {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--on-ink);
+  animation: rise 0.24s cubic-bezier(0.2, 0, 0, 1);
+}
+.toast p {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.toast .btn {
+  flex: none;
+  background: var(--on-ink);
+  color: var(--ink);
+}
+.toast::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 4px;
+  background: var(--signal-red);
+  transform-origin: left;
+  animation: drain 5s linear forwards;
+}
+@keyframes rise {
+  from {
+    translate: 0 24px;
+    opacity: 0;
+  }
+}
+@keyframes drain {
+  to {
+    transform: scaleX(0);
+  }
+}
+.card.leaving {
+  opacity: 0.45;
+}
 .places .meter i {
   height: 10px;
 }
@@ -474,6 +618,9 @@ ul {
 }
 /* Les plus petits téléphones : les mots d'abord. */
 @container (max-width: 310px) {
+  .when {
+    display: none;
+  }
   .card-bar .btn:not(.second) .ico {
     display: none;
   }
@@ -650,43 +797,85 @@ a.meta {
     opacity: 0.35;
   }
 }
-/* Ce qui reste à attendre : le temps en grand, ce qu'on attend, et une barre
-   qui se remplit (panel.js la fait avancer chaque seconde). */
-.wait {
-  display: grid;
-  gap: var(--space-2);
+/* Ce qui est en route, à la place de son bouton : il se remplit, et dit le
+   temps qui reste (panel.js le fait avancer chaque seconde). */
+.btn.wait {
+  position: relative;
+  overflow: hidden;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+  cursor: default;
 }
-.wait p {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--space-3);
-  color: var(--muted);
+.card .card-bar .btn.wait {
+  background: none;
+}
+.btn.wait:active {
+  translate: none;
+}
+.btn.wait > span,
+.wait-left {
+  position: relative;
 }
 .wait-left {
-  color: var(--ink);
-  font: 650 24px/28px var(--font-sans);
+  font: 700 18px/20px var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 .wait progress {
   appearance: none;
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
-  height: 10px;
+  height: 100%;
   border: 0;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--fill);
+  background: none;
 }
 .wait progress::-webkit-progress-bar {
-  background: var(--fill);
+  background: none;
 }
 .wait progress::-webkit-progress-value {
-  background: var(--signal-cyan);
+  background: var(--filling);
   transition: inline-size 1s linear;
 }
 .wait progress::-moz-progress-bar {
+  background: var(--filling);
+}
+/* Les étapes d'un démarrage complet. */
+.steps-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  color: var(--muted);
+  font: 400 14px/20px var(--font-sans);
+}
+.steps-line li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.steps-line li:not(.done)::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--fill);
+}
+.steps-line .now {
+  color: var(--ink);
+  font-weight: 600;
+}
+.steps-line li.now::before {
   background: var(--signal-cyan);
+  animation: blink 1.4s steps(2, jump-none) infinite;
+}
+.steps-line .ico {
+  width: 14px;
+  height: 14px;
+}
+.text-link {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .btn-time {
   color: var(--muted);
@@ -1086,6 +1275,8 @@ code {
 @media (prefers-reduced-motion: reduce) {
   .s-wait .chip .ico,
   .skel i,
+  .steps-line li.now::before,
+  .toast,
   .work span,
   .loading::after {
     animation: none;

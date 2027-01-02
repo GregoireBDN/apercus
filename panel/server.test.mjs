@@ -97,6 +97,8 @@ const {
   stateTag,
   wait,
   about,
+  lasts,
+  ago,
   inTransition,
   testSteps,
   nextCheck,
@@ -425,7 +427,7 @@ test('the phone app: open it, publish it again, remove it', async () => {
     assert.equal(asked.expo.do, 'publish')
     assert.match(asked.expo.id, /^[0-9a-f]{12}$/)
     // Shown at once, before the engine sends it.
-    assert.match(await opened(62), /Création · ~3 min/)
+    assert.match(await opened(62), /Création<\/span><b class="wait-left">~3 min/)
     assert.doesNotMatch(await opened(62), /name="expo"/)
     await post('/pr/capi/60', 'expo=cut')
     const cutting = await opened(60)
@@ -716,7 +718,7 @@ test('previews on demand: every pull request is listed, started and stopped from
   assert.equal(asked.preview.want, 'on')
   assert.ok(Math.abs(asked.preview.at - Date.now() / 1000) < 5)
   const waiting = await (await fetch(base + '/app/capi')).text()
-  assert.match(cardOf(waiting, 33), /Démarrage demandé/)
+  assert.match(cardOf(waiting, 33), /Démarrage<\/span><b class="wait-left">/)
   assert.doesNotMatch(cardOf(waiting, 33), /<button/)
   assert.match(waiting, /http-equiv="refresh" content="5"/)
 
@@ -847,7 +849,7 @@ test('asleep: « Démarrer le serveur » wakes it, « Fusionner » takes the tes
       }),
     )
   await ask(2)
-  assert.match(cardOf(await page(), 52), /Démarrage demandé/)
+  assert.match(cardOf(await page(), 52), /Démarrage<\/span><b class="wait-left">/)
   await ask(7300)
   assert.match(cardOf(await page(), 52), /value="on"/)
   for (const n of [52, 53])
@@ -893,7 +895,7 @@ test('each state has its tag; only a ready preview can be opened', async () => {
   // While images build: the time left until the site opens.
   assert.match(
     html.split('id="capi-pr-20"')[1].split('</article>')[0],
-    /class="wait-left">~7 min<.*Construction, puis démarrage.*<progress max="100" value="0"/s,
+    /class="now" aria-current="step">Construction<.*<progress max="100" value="0".*class="wait-left">~7 min</s,
   )
   const opens = [
     ...html.matchAll(/href="[^"]*\/ouvrir\/capi\/(\d+)"[^>]*>Ouvrir/g),
@@ -907,7 +909,7 @@ test('the time left: as the last starts took, from the tap, never below « Bient
   const at = Date.parse(since)
   const starting = preview(1, { state: 'starting', since, takes: 40 })
   assert.deepEqual(wait(starting), {
-    word: 'Démarrage du serveur',
+    word: 'Démarrage',
     since: at,
     takes: 40,
   })
@@ -925,6 +927,121 @@ test('the time left: as the last starts took, from the tap, never below « Bient
   assert.equal(about(240), '~4 min')
   assert.equal(about(38), '~40 s')
   assert.equal(about(1), '~5 s')
+})
+
+test('a start says its steps; a failure says why and can be tried again', async () => {
+  const since = new Date(Date.now() - 60_000).toISOString()
+  const run = 'https://github.com/GregoireBDN/capi/actions/runs/12'
+  await writeIndex([
+    preview(71, { state: 'starting', since, step: 'data' }),
+    preview(72, { state: 'failed', since, why: 'health' }),
+    preview(73, { state: 'build-failed', run }),
+    preview(74, { state: 'build-failed', run: 'https://evil.example/' }),
+    preview(75, { state: 'starting', since }),
+  ])
+  const page = async () => (await fetch(base + '/app/capi')).text()
+  const html = await page()
+  assert.match(
+    cardOf(html, 71),
+    /class="done">.*Images<\/li><li class="now" aria-current="step">Données<\/li><li>Site/,
+  )
+  assert.doesNotMatch(cardOf(html, 75), /steps-line/)
+  assert.match(cardOf(html, 72), /le site n&#39;a pas répondu/)
+  assert.match(cardOf(html, 72), /name="preview" value="on".*Réessayer/)
+  assert.match(cardOf(html, 73), /actions\/runs\/12" target/)
+  assert.doesNotMatch(cardOf(html, 73), /Réessayer/)
+  assert.doesNotMatch(html, /evil/)
+  await post('/pr/capi/72', 'preview=on')
+  assert.match(cardOf(await page(), 72), /class="btn wait"/)
+  await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-72.json'))
+  await writeIndex()
+})
+
+test('a running preview says when it turns off, and can be prolonged near the end', async () => {
+  const file = join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-13.json')
+  const html = async (ago) => {
+    const at = Math.floor(Date.now() / 1000) - ago
+    await writeFile(file, JSON.stringify({ preview: { want: 'on', at } }))
+    return cardOf(await (await fetch(base + '/app/capi')).text(), 13)
+  }
+  const early = await html(0)
+  assert.match(early, /S'éteint dans <span data-until="\d+">2 h</)
+  assert.doesNotMatch(early, /Prolonger/)
+  assert.match(
+    await html(6000),
+    />20 min<.*name="preview" value="on".*Prolonger/,
+  )
+  await rm(file)
+  assert.equal(lasts(4800), '1 h 20')
+  assert.equal(lasts(3900), '1 h 05')
+  assert.equal(lasts(10), '1 min')
+})
+
+test('« Tout arrêter » stops what holds a place, and nothing from elsewhere', async () => {
+  await writeIndex([
+    preview(81),
+    preview(82, { state: 'queued' }),
+    preview(83, { state: 'asleep' }),
+    preview(84, { state: 'building' }),
+  ])
+  assert.equal(
+    (await post('/arreter', 'tout=1', { Origin: 'https://evil.example' }))
+      .status,
+    403,
+  )
+  const res = await post('/arreter', 'tout=1', { 'X-Panel-Page': '/app/capi' })
+  assert.equal(res.headers.get('location'), '/app/capi')
+  for (const n of [81, 82]) {
+    assert.equal((await request(n)).preview.want, 'off')
+    await rm(join(process.env.PANEL_REQUESTS_DIR, `capi-pr-${n}.json`))
+  }
+  await assert.rejects(request(83))
+  await assert.rejects(request(84))
+  await writeIndex()
+})
+
+test('find one: search, pin, and the older ones folded', async () => {
+  const now = Math.floor(Date.now() / 1000)
+  const off = Array.from({ length: 8 }, (_, i) =>
+    preview(90 + i, {
+      state: 'idle',
+      updated: now - i * 7200 - 7200,
+      title: i === 7 ? 'Dépenses <b>partagées</b>' : `Titre ${i}`,
+    }),
+  )
+  await writeIndex([preview(12), ...off])
+  const page = async (query = '') =>
+    (await fetch(`${base}/app/capi${query}`)).text()
+  const ids = (html) =>
+    [...html.matchAll(/id="capi-pr-(\d+)"/g)].map((m) => Number(m[1]))
+  const html = await page()
+  assert.deepEqual(ids(html), [12, 90, 91, 92, 93, 94])
+  assert.match(html, /href="\/app\/capi\?tous=1" data-plain>Voir les 3 autres/)
+  assert.match(cardOf(html, 90), /data-at="\d+">il y a 2 h</)
+  assert.equal(ids(await page('?tous=1')).length, 9)
+  // One whose tiles are open is never folded.
+  assert.ok(ids(await page('?reglages=capi-pr-97')).includes(97))
+  // Accents, capitals, number; what is typed is escaped.
+  assert.deepEqual(ids(await page('?q=DEPENSES%20partag')), [97])
+  assert.deepEqual(ids(await page('?q=%2393')), [93])
+  assert.match(await page('?q=%22%3E%3Cb%3E'), /Rien pour « &quot;&gt;&lt;b&gt; »/)
+  // Pinned: first, in its own group, kept with the other settings.
+  const res = await post('/pr/capi/96', 'pin=on', {
+    'X-Panel-Page': '/?q=titre&tous=1',
+  })
+  assert.equal(res.headers.get('location'), '/?q=titre&tous=1#capi-pr-96')
+  await post('/pr/capi/96', 'autoSignIn=off')
+  assert.equal((await request(96)).pin, true)
+  const pinned = await page()
+  assert.deepEqual(ids(pinned).slice(0, 2), [96, 12])
+  assert.match(pinned, /Épinglés<\/h2>/)
+  await post('/pr/capi/96', 'pin=off')
+  assert.equal((await request(96)).pin, undefined)
+  await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-96.json'))
+  await writeIndex()
+  assert.equal(ago(30), "à l'instant")
+  assert.equal(ago(600), 'il y a 10 min')
+  assert.equal(ago(200_000), 'il y a 2 j')
 })
 
 test('a card with test steps links to its test page; one without does not', async () => {

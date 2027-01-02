@@ -18,7 +18,9 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 - Français, tutoiement, mots de tous les jours. Une carte porte le titre et la phrase que la pull request donne dans sa section « Aperçu ».
 - Un bouton est un verbe : « Tester », « Fusionner », « Corriger », « Annuler », « Effacer ». Sur une carte, il dit aussi sur quoi il agit, parce qu'elle a deux choses : « Démarrer le serveur », « Ouvrir le site », « Créer l'app Expo », « Ouvrir l'app ».
 - Un état est un mot : « À valider », « Prête », « Construction », « Démarrage », « Échec des images », « Suppression ».
-- Une attente dit d'abord le temps qui reste, en grand, puis ce qu'on attend : « ~40 s · Démarrage du serveur ». Il se compte sur les derniers démarrages mesurés, jusqu'à « Ouvrir le site », et avance chaque seconde. Dépassé, il dit « Bientôt prête », jamais un temps négatif ni une barre pleine.
+- Une attente se lit dans le bouton lui-même : il se remplit en `filling` et dit ce qu'il fait et le temps qui reste, « Démarrage ~40 s ». Le même bouton est « Démarrer le serveur », puis l'attente, puis « Ouvrir le site » ; « Créer l'app Expo » suit la même règle. Le temps se compte sur les derniers démarrages mesurés, jusqu'à « Ouvrir le site », et avance chaque seconde. Dépassé, il dit « bientôt », jamais un temps négatif ni un bouton plein.
+- Un démarrage complet montre ses étapes sous le titre : Construction, Images, Données, Site. Un réveil n'en a pas.
+- Un échec dit pourquoi en une phrase, puis « Réessayer » et « Corriger ». Un échec des images se répare sur GitHub : « Voir l'erreur », sans « Réessayer ».
 - Un avis est une phrase entière qui dit la conséquence : « Jeton GitHub expiré : la fusion est coupée. », « GitHub ne répond pas pour Capi : rien ne démarre pour l'instant. », « Sans jeton GitHub, la liste se met à jour toutes les 7 min. »
 - Quand une action manque, dire pourquoi à sa place : « Pas encore à valider : la fusion viendra quand la pull request sera prête. »
 - Aucun emoji, nulle part. Pas de point d'exclamation. Guillemets français avec espaces insécables.
@@ -39,6 +41,7 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 | `signal-magenta` | L'apparence d'un aperçu (Dév, Staging)                           |
 | `signal-grey`    | Sans urgence : suppression                                       |
 
+- `filling` est le cyan adouci pour porter du texte en `ink` : il ne sert qu'au bouton qui se remplit.
 - N'écris jamais de texte en couleur signal, et n'écris sur une couleur signal que « Fusionner ». Le jaune, le cyan et le vert sont trop clairs pour porter du texte sur `surface`.
 - Le rouge qui porte du texte est `danger` avec `on-danger`, pas `signal-red`.
 - Le vert et le rouge de la mire ont presque la même clarté : ne compte jamais sur eux seuls. La coche, la croix et le mot font la différence.
@@ -91,8 +94,8 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 1. Où ça en est : l'état, puis le repère (`#1388 · a1b2c3d`), et seuls au bout de la ligne les trois points. Sur un téléphone, le commit s'efface.
 2. Ce que c'est : le titre, sa phrase.
 3. Son bandeau, sur fond `fill`, une ligne par chose :
-   - **le serveur** : « Démarrer le serveur » quand il est éteint ; quand il tourne, « Ouvrir le site » et, au bout, le carré rouge qui l'arrête ; en route, un bouton grisé qui le dit (« Démarrage… », « Construction… ») ;
-   - **l'app Expo**, pour un projet qui en a une : « Créer l'app Expo » ; une fois créée, « Ouvrir l'app » sur un téléphone ou « Code QR » sur un ordinateur, et, au bout, la corbeille qui la supprime ; en route, « Création · ~3 min » ;
+   - **le serveur** : « Démarrer le serveur » quand il est éteint ; quand il tourne, « Ouvrir le site » et, au bout, le carré rouge qui l'arrête ; en route, le bouton qui se remplit (« Démarrage ~40 s ») ;
+   - **l'app Expo**, pour un projet qui en a une : « Créer l'app Expo » ; une fois créée, « Ouvrir l'app » sur un téléphone ou « Code QR » sur un ordinateur, et, au bout, la corbeille qui la supprime ; en route, « Création ~3 min » ;
    - « Fusionner » quand c'est à valider (ou son état, grisé).
 
    Les deux ne dépendent pas l'un de l'autre : l'app se crée et s'ouvre serveur éteint, sauf quand elle parle à ce serveur, ce que la carte dit alors. Sur un écran large, le bandeau passe à droite de la carte, en colonne de 340 px : le même dessin que sur un téléphone, à côté du texte. Les trois points sont alors au bout de la première ligne du texte, et les cases s'ouvrent dessous sur toute la largeur.
@@ -101,17 +104,22 @@ Jamais d'emoji à la place d'une icône. Jamais d'icône sans son mot, sauf le r
 
 Les cases ont toutes la même taille : quatre par ligne sur un ordinateur, deux sur une tablette, empilées sur un téléphone. Une question ou une raison prend deux places. Ce qui n'a qu'un choix possible n'est pas un réglage : il n'est pas montré.
 
-Demander de fusionner remplace le bandeau par la question. En échec, la ligne du serveur porte « Corriger ».
+Demander de fusionner remplace le bandeau par la question. En échec, la ligne du serveur porte « Réessayer » et « Corriger ».
 
 ## Les places et les aperçus à la demande
 
 - En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase (« Un aperçu s'éteint seul 2 h après ta dernière ouverture. »).
 - Un aperçu est **éteint** par défaut. « Démarrer le serveur » l'allume et ne l'ouvre pas : « Ouvrir le site » prend sa place dès qu'il répond. Le bouton dit déjà le temps qu'il faut (« ~40 s »), une fois un démarrage mesuré.
 - Tout ce qui sort du panneau (le site, GitHub, Claude) s'ouvre dans un nouvel onglet.
+- « Éteints » montre les 5 derniers modifiés ou arrêtés, puis « Voir les 12 autres ».
+- « Chercher », dans l'en-tête, suit chaque lettre : titre, phrase, numéro, app, sans accents ni majuscules. Ce qu'on cherche reste quand on agit sur une carte.
+- Le repère dit quand la pull request a changé : `#1388 · il y a 2 h`.
 - Éteint et à valider, il garde sa carte pleine, en haut de la liste (« À valider · éteint »). Les autres ont une carte en creux (un filet, pas de fond), comme une place libre, sous « Éteints ».
+- Un aperçu qui tourne dit quand il s'éteint (« S'éteint dans 1 h 20 »). Sous une heure, « Prolonger » lui rend son temps entier.
+- Arrêter n'a pas de question : la carte pâlit et un bandeau en bas laisse cinq secondes pour « Annuler ». Quitter la page confirme l'arrêt. « Tout arrêter » est dans les places, dès que deux tournent.
 - Le carré rouge est au bout de la ligne du serveur dès qu'il tourne ou se prépare ; sur une carte qui attend une place, il la retire de l'attente.
 - Quand toutes les places sont prises, « Démarrer le serveur » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
-- Les groupes, dans l'ordre : À valider (éteints compris), En marche, En préparation, En échec, En cours de suppression, En attente, Éteints.
+- Les groupes, dans l'ordre : Épinglés (par « Épingler en haut », derrière les trois points), À valider (éteints compris), En marche, En préparation, En échec, En cours de suppression, En attente, Éteints.
 
 ## Mouvement
 

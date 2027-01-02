@@ -282,6 +282,7 @@ export function nextRequest(
   if (expo && validId(expo.id) && EXPO_ASKS.includes(expo.do)) {
     next.expo = { id: expo.id, do: expo.do }
   }
+  if (current.pin === true) next.pin = true
   const look = form.get('look')
   const auto = form.get('autoSignIn')
   let changed = false
@@ -289,6 +290,12 @@ export function nextRequest(
   const want = form.get('preview')
   if (want === 'on' || want === 'off') {
     next.preview = { want, at: Math.floor(now / 1000) }
+    changed = true
+  }
+  const pin = form.get('pin')
+  if (pin === 'on' || pin === 'off') {
+    if (pin === 'on') next.pin = true
+    else delete next.pin
     changed = true
   }
   // Publish or remove its phone app, once per id.
@@ -385,6 +392,8 @@ const ICONS = {
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   cross: '<path d="M6 6l12 12M18 6L6 18"/>',
   you: '<path d="M5 12h13M13 6l6 6-6 6"/>',
+  pin: '<path d="M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v6"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/>',
   stop: '<path d="M7 7h10v10H7z"/>',
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   phone: '<path d="M7 3h10v18H7zM11 17.5h2"/>',
@@ -567,11 +576,16 @@ const ASK_LOST = 180
 /** A start or a stop asked on the panel that the engine has not done yet. */
 function askPending(preview, request) {
   if (!validAsk(request.preview)) return ''
-  if (request.preview.want === 'on')
-    return OFF.has(preview.state) &&
+  if (request.preview.want === 'on') {
+    // Asked again after a failure: « Réessayer ».
+    const again =
+      preview.state === 'failed' &&
+      request.preview.at * 1000 > Date.parse(preview.since ?? '')
+    return (OFF.has(preview.state) || again) &&
       Date.now() / 1000 - request.preview.at < ASK_LOST
       ? 'on'
       : ''
+  }
   if (!OFF.has(preview.state) && preview.state !== 'removing') return 'off'
   return ''
 }
@@ -580,6 +594,57 @@ function awakeFor(index) {
   const minutes = Math.round((Number(index.sleepAfter) || 7200) / 60)
   return minutes % 60 ? `${minutes} min` : `${minutes / 60} h`
 }
+/** How long ago, in words. The same as `ago` in panel.js. */
+export function ago(gone) {
+  if (gone < 90) return "à l'instant"
+  if (gone < 3600) return `il y a ${Math.round(gone / 60)} min`
+  if (gone < 86_400) return `il y a ${Math.round(gone / 3600)} h`
+  return `il y a ${Math.round(gone / 86_400)} j`
+}
+
+/** Words as they are looked for: no accents, no capitals. */
+const plain = (text) =>
+  String(text ?? '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+/** Whether a preview answers to what the owner looks for: every word is in its
+ * title, its sentence, its number or its app's name. */
+function matches(preview, label, query) {
+  const text = plain(
+    `${preview.title} ${preview.summary ?? ''} #${preview.number} ${label}`,
+  )
+  return plain(query)
+    .split(/\s+/)
+    .every((word) => text.includes(word))
+}
+
+/** Seconds as a length: « 1 h 20 », « 12 min ». The same words as `lasts` in
+ * panel.js. */
+export function lasts(left) {
+  const minutes = Math.max(1, Math.round(left / 60))
+  const rest = minutes % 60
+  return minutes < 60
+    ? `${minutes} min`
+    : `${Math.floor(minutes / 60)} h${rest ? ` ${String(rest).padStart(2, '0')}` : ''}`
+}
+
+// « Prolonger » shows when less than this is left (seconds).
+const SOON_OFF = 3600
+/** When a running preview turns itself off: `sleepAfter` after the last time
+ * it was opened. « Prolonger » near the end: as if it was just opened. */
+function sleepLine(preview, request, sleepAfter, now = Date.now()) {
+  if (!validAsk(request.preview) || request.preview.want !== 'on') return ''
+  const until = (request.preview.at + sleepAfter) * 1000
+  const left = (until - now) / 1000
+  if (left <= 0) return ''
+  const longer =
+    left < SOON_OFF
+      ? `<form method="post" action="/pr/${pathOf(preview)}"><button name="preview" value="on" class="text-link">Prolonger</button></form>`
+      : ''
+  return `<div class="sleep"><p>S'éteint dans <span data-until="${until}">${lasts(left)}</span></p>${longer}</div>`
+}
+
 /** The places of the server: how many run, of how many, in cells. */
 function places(index, previews) {
   const max = Number.isInteger(index.slots?.max) ? index.slots.max : 0
@@ -593,8 +658,12 @@ function places(index, previews) {
     index.slots.autoStart === 'none'
       ? `Un aperçu s'éteint seul ${awakeFor(index)} après ta dernière ouverture.`
       : `Jusqu'à ${auto} démarrent tout seuls, les suivants à ta demande.`
+  const all =
+    used > 1
+      ? `<form method="post" action="/arreter"><button name="tout" value="1" class="btn small stop-all">${ico('stop')}Tout arrêter</button></form>`
+      : ''
   return `<section class="places" aria-label="Places du serveur">
-      <p><b>${used} en marche</b> sur ${max} places</p>
+      <div class="places-top"><p><b>${used} en marche</b> sur ${max} places</p>${all}</div>
       <div class="meter" aria-hidden="true">${cells}</div>
       <p class="places-rule">${rule}</p>
     </section>`
@@ -617,20 +686,20 @@ export function wait(preview, request = {}) {
   const asked = request.preview?.want === 'on' ? request.preview.at * 1000 : NaN
   if (askPending(preview, request) === 'on')
     return {
-      word: 'Démarrage demandé',
+      word: 'Démarrage',
       since: asked,
       takes: startTakes(preview),
     }
   const since = Date.parse(preview.since ?? '')
   if (preview.state === 'building')
     return {
-      word: 'Construction, puis démarrage',
+      word: 'Construction',
       since,
       takes: seconds(preview.buildTakes, BUILD_SECONDS) + startTakes(preview),
     }
   if (preview.state !== 'starting') return null
   return {
-    word: 'Démarrage du serveur',
+    word: 'Démarrage',
     // From the tap when it just came, so the time does not start over.
     since: since - asked > 0 && since - asked < 60_000 ? asked : since,
     takes: startTakes(preview),
@@ -644,18 +713,57 @@ export const about = (left) =>
     ? `~${Math.round(left / 60)} min`
     : `~${Math.max(5, Math.ceil(left / 5) * 5)} s`
 
-/** The time left, big, what it waits for, and a bar that fills: panel.js
- * moves them every second from `data-since` and `data-takes`. */
-function waitBar(preview, request, now = Date.now()) {
-  const on = wait(preview, request)
-  if (!on) return ''
+/** What is on its way, in the place of its button: the button itself fills up,
+ * and says the time left. panel.js moves both every second from `data-since`
+ * and `data-takes`. */
+function waitButton(on, now = Date.now()) {
   const known = !Number.isNaN(on.since)
   const gone = known ? Math.max(0, (now - on.since) / 1000) : 0
   const late = gone >= on.takes
-  return `<div class="wait"${known ? ` data-since="${Math.round(on.since)}" data-takes="${on.takes}"` : ''}>
-      <p><b class="wait-left">${late ? 'Bientôt prête' : about(on.takes - gone)}</b><span>${on.word}</span></p>
+  return `<span class="btn wait"${known ? ` data-since="${Math.round(on.since)}" data-takes="${on.takes}"` : ''}>
       <progress max="100" value="${Math.min(96, Math.round((gone / on.takes) * 100))}" aria-label="${on.word}"></progress>
-    </div>`
+      <span>${on.word}</span><b class="wait-left">${late ? 'bientôt' : about(on.takes - gone)}</b>
+    </span>`
+}
+
+// A start from nothing, step by step; the engine names the one it is at.
+const STEPS = [
+  ['build', 'Construction'],
+  ['images', 'Images'],
+  ['data', 'Données'],
+  ['site', 'Site'],
+]
+/** Where a start is: what is done, what it does, what comes. Nothing for a
+ * preview that only wakes up. */
+function stepsLine(preview) {
+  const at = preview.state === 'building' ? 'build' : preview.step
+  const now = STEPS.findIndex(([name]) => name === at)
+  if (now < 0) return ''
+  return `<ol class="steps-line" aria-label="Étapes du démarrage">${STEPS.map(
+    ([, word], i) =>
+      i < now
+        ? `<li class="done">${ico('check')}${word}</li>`
+        : `<li${i === now ? ' class="now" aria-current="step"' : ''}>${word}</li>`,
+  ).join('')}</ol>`
+}
+
+const REASONS = {
+  config: 'Les réglages Docker du projet ne sont pas valables.',
+  refused: 'Refusé par les règles de sécurité des aperçus.',
+  images: "Les images n'ont pas pu être téléchargées.",
+  data: 'La préparation des données de démo a échoué.',
+  start: "Les conteneurs n'ont pas démarré.",
+  health: "Le serveur a démarré, mais le site n'a pas répondu.",
+}
+const RUN_LINK =
+  /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/
+/** Why it failed, in a sentence; for its images, where GitHub says it. */
+function failNote(preview) {
+  if (preview.state === 'build-failed')
+    return `<p class="why">La construction des images a échoué sur GitHub.${RUN_LINK.test(preview.run) ? ` <a class="text-link" ${leave(preview.run)}>Voir l'erreur</a>` : ''}</p>`
+  return preview.state === 'failed' && Object.hasOwn(REASONS, preview.why)
+    ? `<p class="why">${escape(REASONS[preview.why])}</p>`
+    : ''
 }
 
 /** The tag of a preview's state. */
@@ -762,13 +870,17 @@ const openLink = (preview, userAgent, step) =>
 /** A card's top line: its state, then its mark (the pull request's number and
  * the commit it runs, a link to the pull request; on « Tout », its app's logo
  * first), and alone at the end the three dots that open the rest (`more`). */
-function cardTop(preview, project, more = '') {
+function cardTop(preview, project, more = '', pinned = false) {
+  const when =
+    Number.isInteger(preview.updated) && preview.updated > 0
+      ? `<span class="when" title="Dernière modification"> · <span data-at="${preview.updated}">${ago(Date.now() / 1000 - preview.updated)}</span></span>`
+      : ''
   const sha = validSha(preview.sha)
     ? `<span class="sha"> · ${preview.sha.slice(0, 7)}</span>`
     : ''
   return `<header class="card-top">
       ${stateTag(preview)}
-      <a class="meta" ${leave(preview.pullUrl)}>${project ? logo(project) : ''}#${preview.number}${sha}</a>${more}
+      <a class="meta" ${leave(preview.pullUrl)}>${project ? logo(project) : ''}#${preview.number}${sha}${when}</a>${pinned ? `<span class="pinned" title="Épinglé">${ico('pin')}</span>` : ''}${more}
     </header>`
 }
 
@@ -802,11 +914,23 @@ function serverRow(preview, request, { userAgent, last }) {
   const stop = (name) =>
     askButton(preview, 'preview', 'off', ' second', ico('stop'), name)
   if (ask === 'off') return offButton('Arrêt…')
-  if (ask === 'on') return offButton('Démarrage…')
+  const on = wait(preview, request)
+  if (ask === 'on') return waitButton(on)
   if (preview.state === 'up')
     return `<a class="btn primary open" ${leave(openLink(preview, userAgent))}>Ouvrir le site ${ico('open')}</a>${stop('Arrêter le serveur')}`
   if (FAILURES.has(preview.state))
-    return `<a class="btn" ${leave(fixLink(preview))}>${ico('fix')}Corriger</a>${stop('Arrêter le serveur')}`
+    return (
+      (preview.state === 'failed'
+        ? askButton(
+            preview,
+            'preview',
+            'on',
+            ' start',
+            `${ico('refresh')}Réessayer`,
+          )
+        : '') +
+      `<a class="btn" ${leave(fixLink(preview))}>${ico('fix')}Corriger</a>${stop('Arrêter le serveur')}`
+    )
   if (OFF.has(preview.state))
     return last
       ? `<a class="btn start" href="${cardLink(preview, 'lancer')}">${ico('play')}Démarrer le serveur</a>`
@@ -819,10 +943,10 @@ function serverRow(preview, request, { userAgent, last }) {
         )
   if (preview.state === 'queued')
     return offButton('En attente') + stop("Retirer de l'attente")
-  const word =
-    { building: 'Construction…', 'no-image': "Pas d'images" }[preview.state] ??
-    'Démarrage…'
-  return offButton(word) + stop('Arrêter le serveur')
+  return (
+    (on ? waitButton(on) : offButton("Pas d'images")) +
+    stop('Arrêter le serveur')
+  )
 }
 
 /** The phone app's row, for a project that has one: « Créer l'app Expo », then
@@ -849,7 +973,11 @@ function expoRow(preview, request, canAsk) {
         : '')
     )
   if (app.state === 'building')
-    return offButton(`Création · ~${expoLeft(app)} min`)
+    return waitButton({
+      word: 'Création',
+      since: Date.parse(app.since ?? ''),
+      takes: EXPO_MINUTES * 60,
+    })
   if (!canAsk) return offButton('Jeton GitHub à renouveler')
   return askButton(
     preview,
@@ -912,10 +1040,11 @@ function waitingCard(
   return `
   <article class="card${preview.state === 'removing' ? ' gone' : ''}${without ? ' without' : ''}${open ? ' open' : ''}" id="${keyOf(preview)}">
     <div class="card-main">
-    ${cardTop(preview, project, removing ? '' : moreLink(preview, open))}
+    ${cardTop(preview, project, removing ? '' : moreLink(preview, open), request.pin === true)}
     ${cardText(preview, awaitsOwner(preview))}
     ${decision.outcome ?? ''}
-    ${waitBar(preview, request)}
+    ${stepsLine(preview)}
+    ${failNote(preview)}
     ${removing ? '' : expoNote(preview, request)}
     ${waits ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${waits}</p>` : ''}
     </div>
@@ -924,6 +1053,7 @@ function waitingCard(
       open
         ? `<section class="settings" aria-label="Actions et réglages">
       ${expoTiles(preview, request, mergeEnabled)}
+      ${pinTile(preview, request)}
       ${linkTile('Voir sur GitHub', 'open', preview.pullUrl)}
     </section>`
         : ''
@@ -1002,6 +1132,12 @@ const askTile = (preview, field, value, name, icon, more) =>
     `<button name="${field}" value="${value}" class="btn small only" aria-label="${name}">${ico(icon)}</button>`,
     { form: `/pr/${pathOf(preview)}` },
   )
+/** Keeps a card on top of the list, whatever its state. */
+const pinTile = (preview, request) =>
+  request.pin === true
+    ? askTile(preview, 'pin', 'off', 'Ne plus épingler', 'pin')
+    : askTile(preview, 'pin', 'on', 'Épingler en haut', 'pin')
+
 /** Behind the dots: publish the phone app again when it has one (« en
  * retard »: the pull request moved since), or why it cannot be asked. */
 function expoTiles(preview, request, canAsk) {
@@ -1088,6 +1224,7 @@ function card(
     userAgent,
     confirmStart,
     last,
+    sleepAfter,
   },
 ) {
   if (preview.state !== 'up')
@@ -1111,10 +1248,11 @@ function card(
   return `
   <article class="card${open ? ' open' : ''}" id="${keyOf(preview)}">
     <div class="card-main">
-    ${cardTop(preview, project, moreLink(preview, open))}
+    ${cardTop(preview, project, moreLink(preview, open), request.pin === true)}
     ${cardText(preview)}
     ${decision.outcome ?? ''}
     ${expoNote(preview, request)}
+    ${stopping ? '' : sleepLine(preview, request, sleepAfter)}
     ${busy || stopping ? `<p class="pending"><span class="work" aria-hidden="true"><span></span></span>${stopping ? 'Arrêt demandé…' : 'Application en cours…'}</p>` : ''}
     </div>
     ${
@@ -1136,6 +1274,7 @@ function card(
             actions: [
               testTile(preview),
               linkTile('Corriger', 'fix', fixLink(preview)),
+              pinTile(preview, request),
             ].join(''),
             expo: expoTiles(preview, request, mergeEnabled),
           })
@@ -1311,9 +1450,36 @@ const GROUPS = [
   ['Éteints', (p) => OFF.has(p.state) && !awaitsOwner(p)],
 ]
 
+// How many of those that are off show before « Voir les autres ».
+const OFF_SHOWN = 5
+/** Those that are off: the latest to change or to be stopped first, and the
+ * first five only, unless the whole list is asked (`?tous`). One whose tiles or
+ * question are open is always there. */
+function foldOff(rows, url) {
+  const latest = (r) =>
+    Math.max(
+      Number(r.preview.updated) || 0,
+      validAsk(r.request.preview) ? r.request.preview.at : 0,
+    )
+  const sorted = [...rows].sort((a, b) => latest(b) - latest(a))
+  if (url.searchParams.has('tous')) return { shown: sorted, more: 0, all: true }
+  const open = (r) =>
+    ['reglages', 'lancer', 'merge', 'reset'].some(
+      (ask) => url.searchParams.get(ask) === keyOf(r.preview),
+    )
+  const shown = sorted.filter((r, i) => i < OFF_SHOWN || open(r))
+  return { shown, more: sorted.length - shown.length, all: false }
+}
+const foldLink = (path, { shown, more, all }) =>
+  more
+    ? `<a class="btn fold" href="${path}?tous=1" data-plain>Voir ${more > 1 ? `les ${more} autres` : "l'autre"}</a>`
+    : all && shown.length > OFF_SHOWN
+      ? `<a class="btn fold" href="${path}" data-plain>Replier</a>`
+      : ''
+
 /** One page of the panel: the top bar, the apps, then the list. Its script
  * keeps it up to date; without it, it reloads itself after the next check. */
-function layout({ title, index, refresh, tabs, body }) {
+function layout({ title, index, refresh, tabs, body, path, query }) {
   const next = nextCheck(index)
   const after = Math.min(refresh, refreshAfter(next) ?? Infinity)
   return `<!doctype html>
@@ -1333,6 +1499,7 @@ ${HEAD_ICONS}
   <header class="top">
     <a class="brand" href="/"><img class="mire" src="${ICON_URL}" alt="" width="28" height="28"><h1 class="wordmark">${escape(APP_NAME)}</h1></a>
     ${LOST}
+    <form class="search" role="search" action="${path}">${ico('search')}<input type="search" name="q" value="${escape(query)}" maxlength="60" placeholder="Chercher" aria-label="Chercher un aperçu" autocomplete="off" enterkeyhint="search"></form>
   </header>
   ${tabs}
   <main class="list">
@@ -1341,6 +1508,7 @@ ${HEAD_ICONS}
     ${githubNotice(index.github)}
     ${body}
   </main>
+  <div class="floor"></div>
 </div>
 </body>
 </html>`
@@ -1357,6 +1525,8 @@ export async function renderList(name, url, userAgent = '') {
   const project = projects.find((p) => p.name === name)
   if (name && !project) return null
   const shown = project ? [project] : projects
+  const path = project ? `/app/${project.name}` : '/'
+  const query = (url.searchParams.get('q') ?? '').trim().slice(0, 60)
   // In the index's order, each with its project and what was asked of it.
   const rows = await Promise.all(
     index.previews
@@ -1364,7 +1534,11 @@ export async function renderList(name, url, userAgent = '') {
         preview,
         owner: shown.find((p) => p.name === preview.project),
       }))
-      .filter((row) => row.owner)
+      .filter(
+        (row) =>
+          row.owner &&
+          (!query || matches(row.preview, row.owner.label, query)),
+      )
       .map(async (row) => ({
         ...row,
         request: await readRequest(row.preview),
@@ -1385,10 +1559,13 @@ export async function renderList(name, url, userAgent = '') {
       String(index.slots.last.number),
     )
   const asked = (what, preview) => url.searchParams.get(what) === keyOf(preview)
-  const groups = GROUPS.map(([label, test]) => {
-    const cards = rows
-      .filter((r) => test(r.preview))
-      .map((r) =>
+  const pinned = (r) => r.request.pin === true && r.preview.state !== 'removing'
+  const groups = [['Épinglés'], ...GROUPS].map(([label, test]) => {
+    const mine = rows.filter((r) =>
+      test ? test(r.preview) && !pinned(r) : pinned(r),
+    )
+    const fold = label === 'Éteints' && !query && foldOff(mine, url)
+    const cards = (fold ? fold.shown : mine).map((r) =>
         card(r.preview, r.request, {
           project: project ? null : r.owner,
           openSettings: asked('reglages', r.preview),
@@ -1399,10 +1576,11 @@ export async function renderList(name, url, userAgent = '') {
           userAgent,
           confirmStart: asked('lancer', r.preview),
           last: last || null,
+          sleepAfter: Number(index.sleepAfter) || 7200,
         }),
       )
     return cards.length
-      ? `<h2 class="label">${label}</h2>${cards.join('')}`
+      ? `<h2 class="label">${label}</h2>${cards.join('')}${fold ? foldLink(path, fold) : ''}`
       : ''
   }).join('')
   return layout({
@@ -1418,7 +1596,10 @@ export async function renderList(name, url, userAgent = '') {
       index.previews.filter((p) => projects.some((o) => o.name === p.project)),
       project ? project.name : '',
     ),
+    path,
+    query,
     body:
+      (query && (groups || empty(`Rien pour « ${query} »`, 'Cherche un mot du titre, ou un numéro.'))) ||
       (groups &&
         places(
           index,
@@ -1669,6 +1850,25 @@ export async function handle(req, res) {
         Location: String(preview.url).replace(/\/$/, '') + (step?.path || '/'),
       })
     }
+    // « Tout arrêter »: every preview that holds a place, or waits for one.
+    if (req.method === 'POST' && url.pathname === '/arreter') {
+      if (req.headers.origin !== ORIGIN)
+        return send(res, 403, 'Forbidden', 'text/plain')
+      const index = await readIndex()
+      for (const preview of index.previews) {
+        if (!holdsPlace(preview) && preview.state !== 'queued') continue
+        const next = nextRequest(
+          await readRequest(preview),
+          new URLSearchParams('preview=off'),
+          { looks: looksIn(index, preview) },
+        )
+        await writeRequest(preview, next)
+      }
+      const from = String(req.headers['x-panel-page'] ?? '').split('?')[0]
+      return send(res, 303, '', 'text/plain', {
+        Location: /^\/app\/[a-z][a-z0-9]{0,19}$/.test(from) ? from : '/',
+      })
+    }
     const match = /^\/pr\/([^/]+)\/([^/]+)$/.exec(url.pathname)
     if (req.method === 'POST' && match) {
       // Same-origin forms only: a page elsewhere in the browser can't post here.
@@ -1682,10 +1882,17 @@ export async function handle(req, res) {
       }
       // Asked from « Tout » (panel.js says so): back to « Tout », not to the
       // app's own page, where the owner would have to look for the card.
-      const back = (link) =>
-        req.headers['x-panel-page'] === '/'
-          ? link.replace(/^\/app\/[^?#]+/, '/')
-          : link
+      const back = (link) => {
+        const page = String(req.headers['x-panel-page'] ?? '')
+        if (!/^\/(?!\/)/.test(page)) return link
+        const from = new URL(page, ORIGIN)
+        const to = new URL(link, ORIGIN)
+        if (from.pathname === '/') to.pathname = '/'
+        for (const name of ['q', 'tous'])
+          if (from.searchParams.has(name))
+            to.searchParams.set(name, from.searchParams.get(name).slice(0, 60))
+        return to.pathname + to.search + to.hash
+      }
       const index = await readIndex()
       const preview = findPreview(index, match[1], match[2])
       if (!preview) return send(res, 404, 'Not found', 'text/plain')

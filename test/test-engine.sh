@@ -263,6 +263,15 @@ check "stopped, failure recorded" '[[ "$(tail -n 1 "$state/calls")" == "capi-pr-
 : >"$state/calls"
 run sync
 check "same commit not retried" '[[ -z "$(calls)" ]]'
+check "the panel is told why" 'grep -q "\"why\": \"data\"" "$srv/public/index.json"'
+touch -d '1 minute ago' "$srv/capi/pr-40/.failed"
+echo "{\"preview\":{\"want\":\"on\",\"at\":$(date +%s)}}" >"$srv/requests/capi-pr-40.json"
+run apply || true
+check "asked again by the owner: tried again" 'calls | grep -q migrate.js'
+: >"$state/calls"
+run apply || true
+check "once per ask" '! calls | grep -q migrate.js'
+rm "$srv/requests/capi-pr-40.json"
 rm "$state/fail"
 pulls 40:1::b
 image 40 b
@@ -823,11 +832,16 @@ if ((fails)); then
 fi
 echo "all checks passed"
 
-# The phone apps opened in Expo Go.
-bash "$here/test-expo.sh"
-
-# How GitHub's lists are read, with and without a token.
-bash "$here/test-github.sh"
-
-# The server's install script: here, so that CI runs it with the engine.
-bash "$here/test-install.sh"
+# The phone apps opened in Expo Go, how GitHub's lists are read, and the
+# server's install script: here, so that CI runs them with the engine. Each has
+# its own directory, so they run side by side.
+pids=()
+for name in expo github install; do
+  bash "$here/test-$name.sh" >"$work/$name.log" 2>&1 &
+  pids+=("$name:$!")
+done
+for pid in "${pids[@]}"; do
+  wait "${pid#*:}" || fails=1
+  cat "$work/${pid%%:*}.log"
+done
+((fails == 0))

@@ -104,6 +104,7 @@ for pr in pulls:
         "thread": thread,
         "steps": steps(str(pr.get("body") or "")),
         "want": want,
+        "at": at,
         "updated": int(updated.timestamp()),
     }
 # Written under a name of this run's own: a stop writes them beside a sync.
@@ -113,7 +114,7 @@ def write(path, text):
         f.write(text)
     os.replace(tmp, path)
 write(os.environ["META"], json.dumps(meta))
-# Every open pull request and what is wanted of it: `<number> <on|off|auto|->`.
-write(os.environ["OPEN"], "".join("%s %s\n" % (n, info["want"] or "-") for n, info in meta.items()))
+# Every open pull request and what is wanted of it: `<number> <on|off|auto|-> <when>`.
+write(os.environ["OPEN"], "".join("%s %s %d\n" % (n, info["want"] or "-", info["at"]) for n, info in meta.items()))
 for at, visual, updated, number, sha in sorted(rows, reverse=True):
     print(number, sha, int(visual), int(updated.timestamp()), at)

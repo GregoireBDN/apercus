@@ -18,8 +18,8 @@ for key, value in request.items():
         auto = "true" if value else "false"
     elif key == "reset" and isinstance(value, str) and re.fullmatch(r"[0-9a-z]{1,32}", value):
         reset = value
-    elif key in ("merge", "preview", "expo"):
-        pass  # read by requested_merge, open_pulls and expo_project
+    elif key in ("merge", "preview", "expo", "pin"):
+        pass  # read by requested_merge, open_pulls, expo_project and the panel
     else:
         dropped += 1
 print(look, auto, reset, dropped)

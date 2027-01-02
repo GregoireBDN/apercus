@@ -24,10 +24,14 @@ for item in os.environ["WAITING"].split():
     since = str(run.get("run_started_at") or run.get("created_at") or "")
     if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since):
         since = ""
+    # Its page on GitHub: what went wrong is there.
+    link = str(run.get("html_url") or "")
+    if not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+", link):
+        link = ""
     if run.get("status") != "completed":
         out[n] = {"state": "building", "since": since, "takes": takes}
     elif run.get("conclusion") == "failure":
-        out[n] = {"state": "build-failed", "since": since}
+        out[n] = {"state": "build-failed", "since": since, "run": link}
     else:
         out[n] = {"state": "no-image", "since": ""}
 tmp = os.environ["OUT"] + ".tmp"
