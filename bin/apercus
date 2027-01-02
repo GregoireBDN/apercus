@@ -1036,7 +1036,8 @@ mark() {
   while read -r n _ action _; do
     [[ $action != keep ]] || continue
     mkdir -p "$PREVIEWS_DIR/pr-$n"
-    : >"$PREVIEWS_DIR/pr-$n/.deploying"
+    # What it does, and since when (the file's time), for the panel's countdown.
+    echo "$action" >"$PREVIEWS_DIR/pr-$n/.deploying"
   done <"$KEEP"
 }
 
@@ -1063,6 +1064,17 @@ clean() {
   return "$failed"
 }
 
+# took N wake|deploy — notes how long that start took, averaged with the ones
+# before: what the panel announces for the next one.
+took() {
+  local since file=$PREVIEWS_DIR/.took-$2 seconds before
+  since=$(stat -c %Y "$PREVIEWS_DIR/pr-$1/.deploying" 2>/dev/null) || return 0
+  seconds=$(($(date +%s) - since))
+  before=$(cat "$file" 2>/dev/null || true)
+  [[ ! $before =~ ^[1-9][0-9]{0,4}$ ]] || seconds=$(((seconds + before + 1) / 2))
+  echo "$((seconds > 0 ? seconds : 1))" >"$file"
+}
+
 # deploy_kept — wakes the kept previews that sleep, and deploys those whose
 # images are new. One the owner stopped since the plan stays as it is.
 deploy_kept() {
@@ -1074,13 +1086,13 @@ deploy_kept() {
     if [[ $(wanted "$n") == off ]]; then
       :
     elif [[ $action == wake ]]; then
-      wake "$n" || failed=1
+      if wake "$n"; then took "$n" wake; else failed=1; fi
     else
       if ((!fetched)); then
         fetch_compose_files || failed=1
         fetched=1
       fi
-      deploy "$n" "pr-$n-${sha:0:7}" || failed=1
+      if deploy "$n" "pr-$n-${sha:0:7}"; then took "$n" deploy; else failed=1; fi
     fi
     rm -f "${PREVIEWS_DIR:?}/pr-${n:?}/.deploying"
     # Stopped before its first deploy: nothing to keep.

@@ -17,7 +17,8 @@ L'icône d'Aperçus est une mire de télévision, l'image qu'on montre avant que
 
 - Français, tutoiement, mots de tous les jours. Une carte porte le titre et la phrase que la pull request donne dans sa section « Aperçu ».
 - Un bouton est un verbe : « Tester », « Fusionner », « Corriger », « Annuler », « Effacer ». Sur une carte, il dit aussi sur quoi il agit, parce qu'elle a deux choses : « Démarrer le serveur », « Ouvrir le site », « Créer l'app Expo », « Ouvrir l'app ».
-- Un état est un mot, avec sa durée quand on la connaît : « À valider », « Prête », « Construction · ~4 min », « Démarrage · ~1 min », « Échec des images », « Suppression ».
+- Un état est un mot : « À valider », « Prête », « Construction », « Démarrage », « Échec des images », « Suppression ».
+- Une attente dit d'abord le temps qui reste, en grand, puis ce qu'on attend : « ~40 s · Démarrage du serveur ». Il se compte sur les derniers démarrages mesurés, jusqu'à « Ouvrir le site », et avance chaque seconde. Dépassé, il dit « Bientôt prête », jamais un temps négatif ni une barre pleine.
 - Un avis est une phrase entière qui dit la conséquence : « Jeton GitHub expiré : la fusion est coupée. », « GitHub ne répond pas pour Capi : rien ne démarre pour l'instant. », « Sans jeton GitHub, la liste se met à jour toutes les 7 min. »
 - Quand une action manque, dire pourquoi à sa place : « Pas encore à valider : la fusion viendra quand la pull request sera prête. »
 - Aucun emoji, nulle part. Pas de point d'exclamation. Guillemets français avec espaces insécables.
@@ -105,7 +106,8 @@ Demander de fusionner remplace le bandeau par la question. En échec, la ligne d
 ## Les places et les aperçus à la demande
 
 - En haut de la liste, **les places** du serveur : une case par place, verte quand un aperçu tourne, et la règle en une phrase (« Un aperçu s'éteint seul 2 h après ta dernière ouverture. »).
-- Un aperçu est **éteint** par défaut. « Démarrer le serveur » l'allume et ne l'ouvre pas : « Ouvrir le site » prend sa place dès qu'il répond.
+- Un aperçu est **éteint** par défaut. « Démarrer le serveur » l'allume et ne l'ouvre pas : « Ouvrir le site » prend sa place dès qu'il répond. Le bouton dit déjà le temps qu'il faut (« ~40 s »), une fois un démarrage mesuré.
+- Tout ce qui sort du panneau (le site, GitHub, Claude) s'ouvre dans un nouvel onglet.
 - Éteint et à valider, il garde sa carte pleine, en haut de la liste (« À valider · éteint »). Les autres ont une carte en creux (un filet, pas de fond), comme une place libre, sous « Éteints ».
 - Le carré rouge est au bout de la ligne du serveur dès qu'il tourne ou se prépare ; sur une carte qui attend une place, il la retire de l'attente.
 - Quand toutes les places sont prises, « Démarrer le serveur » demande d'abord, dans le bandeau, en nommant l'aperçu qui attendra.
@@ -113,9 +115,11 @@ Demander de fusionner remplace le bandeau par la question. En échec, la ligne d
 
 ## Mouvement
 
-- Deux mouvements seulement, tous deux pour dire « ça travaille » : la pastille d'attente qui clignote par crans, la piste qui avance (sous un bouton qu'on vient de toucher, à côté d'un réglage en cours d'application). Une carte pas encore arrivée montre ses blocs, qui clignotent de la même façon. Pas de roue qui tourne, pas de reflet qui glisse.
-- Rien ne glisse, rien ne rebondit, rien n'apparaît en fondu. Un appui décale le bouton d'un pixel.
-- Avec « réduire les animations », tout est fixe.
+- **Ce que tu touches reste sous tes yeux.** Quand une carte change de groupe, c'est la liste qui défile : la carte touchée garde sa hauteur à l'écran, et on reste sur la même page (« Tout » reste « Tout »).
+- Une carte qui change de place glisse depuis l'ancienne (360 ms, sans rebond). Une nouvelle apparaît en 200 ms. Une carte dont l'état change allume son contour dans la couleur du nouvel état, puis l'éteint (1,6 s).
+- « Ça travaille » : la pastille d'attente qui clignote par crans, la piste qui avance (sous un bouton qu'on vient de toucher, à côté d'un réglage en cours d'application). Une carte pas encore arrivée montre ses blocs, qui clignotent de la même façon. Pas de roue qui tourne, pas de reflet qui glisse.
+- Rien d'autre ne bouge, rien ne rebondit. Un appui décale le bouton d'un pixel.
+- Avec « réduire les animations », rien ne glisse ; le contour et le temps restent.
 
 ## Ce que le panneau impose
 

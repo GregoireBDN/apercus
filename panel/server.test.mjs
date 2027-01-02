@@ -95,6 +95,8 @@ const {
   outLink,
   isTailnet,
   stateTag,
+  wait,
+  about,
   inTransition,
   testSteps,
   nextCheck,
@@ -223,12 +225,26 @@ test('on an iPhone, a preview opens in Safari itself, not an in-app view', async
   const desktop = await (await fetch(base + '/app/capi')).text()
   assert.match(
     cardOf(desktop, 14),
-    /href="https:\/\/apercus\.gbodin\.cloud\/ouvrir\/capi\/14">Ouvrir/,
+    /href="https:\/\/apercus\.gbodin\.cloud\/ouvrir\/capi\/14" target="_blank" rel="noopener">Ouvrir/,
   )
   assert.equal(
     outLink('javascript:x', iphone.headers['user-agent']),
     'javascript:x',
   )
+})
+
+test('asked from « Tout », the answer stays on « Tout »', async () => {
+  const ask = (headers) => post('/pr/capi/15', 'autoSignIn=off', headers)
+  assert.equal(
+    (await ask({ 'X-Panel-Page': '/' })).headers.get('location'),
+    '/?reglages=capi-pr-15#capi-pr-15',
+  )
+  for (const page of ['/app/capi', 'https://evil.example'])
+    assert.equal(
+      (await ask({ 'X-Panel-Page': page })).headers.get('location'),
+      '/app/capi?reglages=capi-pr-15#capi-pr-15',
+    )
+  await rm(join(process.env.PANEL_REQUESTS_DIR, 'capi-pr-15.json'))
 })
 
 test('one look only: not a setting, not shown', async () => {
@@ -502,7 +518,7 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
     cardOf(await page(`/app/capi?reglages=capi-pr-${n}`), n)
   assert.doesNotMatch(cardOf(html, 14), /Corriger/)
   assert.ok(
-    (await opened(14)).includes(`href="${THREAD}" aria-label="Corriger"`),
+    (await opened(14)).includes(`href="${THREAD}" target="_blank" rel="noopener" aria-label="Corriger"`),
   )
   // No tested commit yet (a new one is building): Fusionner greyed out; a link
   // that is not a Claude thread is never shown, the pull request is.
@@ -513,7 +529,7 @@ test('a pull request waiting for review: Fusionner, and Corriger to its thread',
   )
   assert.match(
     await opened(15),
-    /href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15" aria-label="Corriger"/,
+    /href="https:\/\/github.com\/GregoireBDN\/capi\/pull\/15" target="_blank" rel="noopener" aria-label="Corriger"/,
   )
   assert.doesNotMatch(html + (await opened(15)), /evil\.example/)
   // Not waiting for the owner: no Fusionner, its state says it; Corriger stays.
@@ -792,7 +808,7 @@ test('asleep: « Démarrer le serveur » wakes it, « Fusionner » takes the tes
   assert.doesNotMatch(cardOf(html, 50), /value="off"/)
 
   // « Ouvrir » on a running one: the time is written, then the preview.
-  const link = /href="([^"]*)">Ouvrir/.exec(cardOf(html, 53))[1]
+  const link = /href="([^"]*)"[^>]*>Ouvrir/.exec(cardOf(html, 53))[1]
   assert.equal(link, `${ORIGIN}/ouvrir/capi/53`)
   const go = (path) => fetch(base + path, { redirect: 'manual' })
   const opened = await go('/ouvrir/capi/53')
@@ -840,20 +856,9 @@ test('asleep: « Démarrer le serveur » wakes it, « Fusionner » takes the tes
 })
 
 test('each state has its tag; only a ready preview can be opened', async () => {
-  const now = Date.parse('2026-11-29T08:02:30Z')
   assert.match(
-    stateTag(
-      preview(1, { state: 'building', since: '2026-11-29T08:00:00Z' }),
-      now,
-    ),
-    /s-wait.*Construction · ~4 min/,
-  )
-  assert.match(
-    stateTag(
-      preview(1, { state: 'building', since: '2026-11-29T07:00:00Z' }),
-      now,
-    ),
-    /~1 min/,
+    stateTag(preview(1, { state: 'building' })),
+    /s-wait.*Construction</,
   )
   assert.match(
     stateTag(preview(1, { state: 'removing' })),
@@ -885,16 +890,41 @@ test('each state has its tag; only a ready preview can be opened', async () => {
   const html = await (await fetch(base + '/app/capi')).text()
   assert.match(html, /http-equiv="refresh" content="15"/)
   assert.match(html, /class="card gone" id="capi-pr-21"/)
-  // While images build: minutes gone, out of six.
+  // While images build: the time left until the site opens.
   assert.match(
     html.split('id="capi-pr-20"')[1].split('</article>')[0],
-    /class="meter" role="img" aria-label="0 minute sur 6"/,
+    /class="wait-left">~7 min<.*Construction, puis démarrage.*<progress max="100" value="0"/s,
   )
   const opens = [
-    ...html.matchAll(/href="[^"]*\/ouvrir\/capi\/(\d+)">Ouvrir/g),
+    ...html.matchAll(/href="[^"]*\/ouvrir\/capi\/(\d+)"[^>]*>Ouvrir/g),
   ].map((m) => m[1])
   assert.deepEqual(opens, ['22'])
   await writeIndex()
+})
+
+test('the time left: as the last starts took, from the tap, never below « Bientôt prête »', () => {
+  const since = '2026-11-29T08:00:00Z'
+  const at = Date.parse(since)
+  const starting = preview(1, { state: 'starting', since, takes: 40 })
+  assert.deepEqual(wait(starting), {
+    word: 'Démarrage du serveur',
+    since: at,
+    takes: 40,
+  })
+  // Asked on the panel a few seconds before: counted from there.
+  const asked = { preview: { want: 'on', at: at / 1000 - 6 } }
+  assert.equal(wait(starting, asked).since, at - 6000)
+  // An old ask says nothing of this start.
+  const old = { preview: { want: 'on', at: at / 1000 - 600 } }
+  assert.equal(wait(starting, old).since, at)
+  // Images first, then the start; nothing timed yet: about 7 minutes.
+  const building = preview(1, { state: 'building', since })
+  assert.equal(wait(building).takes, 420)
+  assert.equal(wait({ ...building, buildTakes: 200, takes: 40 }).takes, 240)
+  assert.equal(wait(preview(1)), null)
+  assert.equal(about(240), '~4 min')
+  assert.equal(about(38), '~40 s')
+  assert.equal(about(1), '~5 s')
 })
 
 test('a card with test steps links to its test page; one without does not', async () => {
@@ -1112,7 +1142,7 @@ test('two projects: a page each and both on « Tout », the same number never mi
     assert.match(all, /id="temply-pr-12"/)
     assert.match(
       temply,
-      /href="https:\/\/apercus\.gbodin\.cloud\/ouvrir\/temply\/12">Ouvrir/,
+      /href="https:\/\/apercus\.gbodin\.cloud\/ouvrir\/temply\/12" target="_blank" rel="noopener">Ouvrir/,
     )
 
     const before = await request(12)

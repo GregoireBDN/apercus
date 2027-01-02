@@ -65,7 +65,7 @@ def expo_of(n, sha, own):
         "behind": bool(commit and sha and not sha.startswith(commit)),
         # The app calls this preview, and not staging: it must be running.
         "needsPreview": said.get("server") == own,
-        "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(since)) if since else "",
+        "since": iso(since) if since else "",
         "asked": str(ask.get("id") or ""),
     }
 def read(path):
@@ -99,6 +99,13 @@ def clean_steps(value):
         if text:
             out.append({"text": text, "path": where})
     return out[:8]
+def iso(at):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+# How long a start takes here, in seconds, as the last ones did (`took` in
+# bin/apercus); 0 when none was timed yet.
+def took(action):
+    value = read(os.path.join(root, ".took-" + action)).strip()
+    return int(value) if re.fullmatch(r"[1-9][0-9]{0,4}", value) else 0
 # Why a preview the owner opened does not run yet: its commit's images.
 WAITS = ("building", "build-failed", "no-image")
 previews = []
@@ -126,6 +133,17 @@ for d in glob.glob(os.path.join(root, "pr-*")):
         state = "up" if version else ("failed" if read(os.path.join(d, ".failed")) else "starting")
     labels = info.get("labels", [])
     sha = str(info.get("sha") or "")
+    # Woken as it is, or deployed again for a newer commit: what it does now,
+    # else what its next start will do.
+    since, action = "", "wake" if sha and version.endswith("-" + sha[:7]) else "deploy"
+    if state == "starting":
+        try:
+            since = iso(os.stat(os.path.join(d, ".deploying")).st_mtime)
+            action = read(os.path.join(d, ".deploying")).strip() or action
+        except OSError:
+            pass
+    elif state == "building":
+        since = str(build.get("since") or "")[:20]
     review = not info.get("draft") and bool(review_labels & set(labels))
     # The commit under test: the pull request's head, when it is the one running.
     tested = sha if review and len(sha) == 40 and version.endswith("-" + sha[:7]) else ""
@@ -143,7 +161,10 @@ for d in glob.glob(os.path.join(root, "pr-*")):
         "state": state,
         # A newer commit of a running preview whose images are being built.
         "updating": state == "up" and build.get("state") == "building",
-        "since": str(build.get("since") or "")[:20] if state == "building" else "",
+        "since": since,
+        # Seconds: its next start (or the one under way), and its images.
+        "takes": took(action if action in ("wake", "deploy") else "deploy"),
+        "buildTakes": build.get("takes") or 0,
         "version": version,
         "url": "https://%s-pr-%s.%s" % (project, n, domain),
         "pullUrl": "https://github.com/%s/pull/%s" % (repo, n),
@@ -178,6 +199,7 @@ for n, info in meta.items():
         "summary": str(info.get("summary") or "")[:200],
         "labels": labels, "visual": "visuel" in labels,
         "state": state, "updating": False, "since": str(build.get("since") or "")[:20] if wanted else "",
+        "takes": took("deploy"), "buildTakes": build.get("takes") or 0,
         "version": "", "url": "https://%s-pr-%s.%s" % (project, n, domain),
         "pullUrl": "https://github.com/%s/pull/%s" % (repo, n),
         "review": not info.get("draft") and bool(review_labels & set(labels)),

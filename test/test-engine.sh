@@ -505,7 +505,7 @@ runs() {
   local spec n status conclusion letter out=()
   for spec in "$@"; do
     IFS=: read -r n status conclusion letter <<<"$spec"
-    out+=("{\"head_sha\":\"$(sha "$n" "${letter:-a}")\",\"status\":\"$status\",\"conclusion\":$([[ -n $conclusion ]] && echo "\"$conclusion\"" || echo null),\"run_started_at\":\"2026-11-29T08:00:00Z\"}")
+    out+=("{\"head_sha\":\"$(sha "$n" "${letter:-a}")\",\"status\":\"$status\",\"conclusion\":$([[ -n $conclusion ]] && echo "\"$conclusion\"" || echo null),\"run_started_at\":\"2026-11-29T08:00:00Z\",\"updated_at\":\"2026-11-29T08:05:00Z\"}")
   done
   local joined
   joined=$(printf '%s,' "${out[@]}")
@@ -514,11 +514,14 @@ runs() {
 state_of() { index "{p[\"number\"]: p[\"state\"] for p in d[\"previews\"]}.get($1)"; }
 pulls 81:5 82:6 83:7
 image 81
-runs 82:in_progress 83:completed:failure
+runs 82:in_progress 83:completed:failure 80:completed:success
 run sync
 check "81 up, 82 building, 83 build failed" '[[ $(state_of 81) == up && $(state_of 82) == building && $(state_of 83) == build-failed ]]'
 check "building has its start, no preview directory" '[[ $(index "[p[\"since\"] for p in d[\"previews\"] if p[\"number\"] == 82][0]") == 2026-11-29T08:00:00Z && ! -e $srv/capi/pr-82 ]]'
 check "while pulling, 81 was starting" '[[ $(python3 -I -c "import json; print({p[\"number\"]: p[\"state\"] for p in json.load(open(\"$state/index-at-pull.json\"))[\"previews\"]}.get(81))") == starting ]]'
+check "building says how long the last images took" '[[ $(index "[p[\"buildTakes\"] for p in d[\"previews\"] if p[\"number\"] == 82][0]") == 300 ]]'
+check "while starting, its start is known" '[[ $(python3 -I -c "import json; print({p[\"number\"]: p[\"since\"] for p in json.load(open(\"$state/index-at-pull.json\"))[\"previews\"]}.get(81))") =~ ^20[0-9-]+T[0-9:]+Z$ ]]'
+check "how long it took is kept for the next start" '[[ $(index "[p[\"takes\"] for p in d[\"previews\"] if p[\"number\"] == 82][0]") =~ ^[1-9] && -s $srv/capi/.took-deploy ]]'
 check "no .deploying left" '[[ ! -e $srv/capi/pr-81/.deploying ]]'
 pulls 81:1::b
 runs 81:queued::b
